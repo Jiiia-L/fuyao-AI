@@ -1,7 +1,14 @@
 {
   "name": "fuyao-ai",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "type": "module",
   "engines": {"node": ">=24"},
-  "scripts": {"start":"node server.mjs","demo":"node server.mjs --demo","test":"node --test"}
+  "scripts": {
+    "start": "node server.mjs",
+    "demo": "node server.mjs --demo",
+    "offline": "node scripts/build-offline.mjs",
+    "backup": "node server.mjs --backup",
+    "test": "node --test"
+  }
 }

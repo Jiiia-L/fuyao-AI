@@ -92,3 +92,55 @@ h1{font-size:25px}h2{font-size:19px}
 }
 details{margin:16px 0}
 summary{color:var(--green);cursor:pointer}
+
+/* Classroom workspace */
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin-top:18px;padding:20px 0;background:#fff;border:1px solid var(--line);border-radius:16px}
+.metrics div{color:var(--muted);text-align:center;border-right:1px solid var(--line)}
+.metrics div:last-child{border-right:0}
+.metrics strong{color:var(--ink);font-size:23px;margin-right:8px;font-variant-numeric:tabular-nums}
+.person{padding:18px 22px}
+.person+.person{border-top:1px solid var(--line)}
+.person>.between{margin:0;min-height:30px}
+.person .row{gap:6px 15px;margin-top:5px}
+.person .row button,.resource,summary{color:var(--green);font-weight:550}
+.person p,.pad p{font-size:14px;color:var(--muted);margin:9px 0}
+.person b,.item b{overflow-wrap:anywhere}
+.pad h3{margin:14px 0}
+.pad .between>div:first-child button{display:inline-flex;margin-left:10px}
+.resource{background:#eff6f3;padding:12px;display:flex;gap:9px;align-items:center;flex-wrap:wrap;border-radius:9px;text-decoration:none}
+.resource:hover{text-decoration:underline}
+.resource small{margin-left:auto;max-width:100%}
+.late{color:#97500d}
+.chip{border:1px solid var(--line);background:white;border-radius:24px;padding:7px 15px}
+.chosen,.chosen:hover{background:var(--green);color:white;border-color:var(--green)}
+.tools,.pager{display:flex;align-items:center;justify-content:space-between;gap:15px;margin:18px 0;flex-wrap:wrap}
+.tools input{width:min(310px,100%);margin:0;font-size:14px}
+.pager{justify-content:center}
+dialog .primary{justify-self:stretch}
+dialog output{display:block;position:sticky;bottom:0;background:white}
+dialog details{border-top:1px solid var(--line);padding-top:12px}
+dialog article,article,aside{overflow-wrap:anywhere}
+.study>.pad:first-child{position:sticky;top:18px;max-height:85vh;overflow:auto}
+.study .primary{margin:20px 0}
+.chosen:focus-visible{outline-offset:3px}
+.study form{min-width:0;grid-template-columns:minmax(0,1fr)}
+form,label,nav>*{min-width:0}
+@media(max-width:850px){
+.study>.pad:first-child{position:static;max-height:230px}
+.tools .row{gap:8px}
+}
+@media(max-width:620px){
+.metrics{font-size:12px;padding:12px 0}
+.metrics strong{display:block;margin:0;font-size:19px}
+.person{padding:15px}
+.pad>.row{gap:7px}
+.chip{font-size:13px;padding:8px 11px}
+nav{column-gap:8px}
+.heroText{width:95%}
+.tools input{width:100%}
+dialog{padding:17px}
+.auth .row{gap:8px}
+.auth .row button{flex:1;white-space:nowrap;padding:10px}
+}
+video{width:100%;max-height:65vh;background:#142a27;border-radius:12px;display:block;aspect-ratio:16 / 9}
+#updates:not([hidden]){display:flex;align-items:center;justify-content:center;gap:12px;position:sticky;top:0;z-index:5;padding:7px;background:#e1f1e9;border-bottom:1px solid #b9dacb}

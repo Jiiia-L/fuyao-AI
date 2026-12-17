@@ -1,0 +1,88 @@
+// In-memory rehearsal. All roles share a single dataset until the page reloads.
+let identity=null
+const code=()=>Math.random().toString(36).slice(2,12).toUpperCase()
+const learner=2
+const clone=value=>JSON.parse(JSON.stringify(value))
+const studentOf=c=>c.students.find(s=>s.id===learner)
+let lastLesson=Math.max(...sample.courses.flatMap(c=>c.lessons.map(l=>l.id)))
+function offlineCourses(){
+  if(identity.teacher)return sample.courses
+  return sample.courses.filter(c=>c.live&&studentOf(c)&&!studentOf(c).blocked).map(c=>({
+    id:c.id,title:c.title,notice:c.notice,live:1,version:c.version,name:sample.teacher.name,
+    lessons:c.lessons.map(l=>{
+      const mine=x=>x.lid===l.id&&x.uid===learner
+      const w=c.inbox.find(mine)
+      return {...l,done:c.progress.find(mine)?.updated,sent:c.reminders.find(mine)?.sent,
+        state:w?.state,updated:w?.updated,submitted:w?.submitted,revision:w?.revision}
+    })
+  }))
+}
+async function api(action,p={}){
+  if(action==='load')return identity?{user:identity,demo:true,courses:clone(offlineCourses())}:{demo:true}
+  if(action==='demo'){identity=p.teacher?sample.teacher:sample.student;return {}}
+  if(action==='logout'){identity=null;return {}}
+  if(action==='create'){
+    const id=sample.courses.length+1
+    sample.courses.unshift({id,title:p.title.trim(),code:code(),version:1,edit:0,live:0,students:[],lessons:[],inbox:[],reminders:[],progress:[]})
+    return {id}
+  }
+  if(action==='join'){
+    const c=sample.courses.find(x=>x.live&&x.code===p.code.trim().toUpperCase())
+    if(!c||studentOf(c)?.blocked)throw Error('邀请码有误或未开放')
+    if(!studentOf(c))c.students.push({...sample.student,done:0,blocked:0})
+    return {id:c.id}
+  }
+  const c=sample.courses.find(x=>action==='detail'?x.lessons.some(l=>l.id===p.lid):x.id===p.cid)
+  const lesson=c.lessons.find(l=>l.id===p.lid)
+  const uid=identity.teacher?p.uid:learner
+  const match=w=>w.lid===p.lid&&w.uid===uid
+  const w=c.inbox.find(match)
+  const now=Date.now()
+  if(action==='detail')return clone({work:w||null,history:sample.history.filter(match)})
+  if(action==='access')c.students.find(s=>s.id===uid).blocked=Number(p.blocked)
+  if(action==='rotate')c.code=code()
+  if(action==='publish')c.live=Number(!c.live)
+  if(action==='discard')c.draft=null
+  if(action==='stage'||action==='release'){
+    const plan=action==='stage'?editPlan(c,p):c.draft
+    validatePlan(c.lessons,plan,id=>c.progress.some(x=>x.lid===id))
+    if(action==='stage')c.draft=plan
+    else{
+      if(!plan.lessons.length)throw Error('请先添加课节')
+      c.lessons=plan.lessons.map(l=>({...l,cid:c.id,id:l.id<0?++lastLesson:l.id}))
+      for(const item of c.inbox){
+        const current=c.lessons.find(l=>l.id===item.lid)
+        Object.assign(item,{title:current.title,due:current.due})
+      }
+      Object.assign(c,{title:plan.title,notice:plan.notice,draft:null,live:1})
+    }
+  }
+  if(action==='remind'){
+    let count=0
+    for(const s of c.students){
+      const byStudent=x=>x.uid===s.id&&x.lid===p.lid
+      const prior=c.reminders.find(byStudent)
+      if(s.blocked||!pendingTask(c.inbox.find(byStudent)||{})||prior?.sent>now-86400000)continue
+      if(prior)prior.sent=now
+      else c.reminders.push({uid:s.id,lid:p.lid,sent:now})
+      count++
+    }
+    return {count}
+  }
+  if(action==='submit'||action==='done'){
+    if(action==='submit'){
+      if(!p.answer.trim())throw Error('请填写答案')
+      const update={answer:p.answer.trim(),revision:(w?.revision||0)+1,state:'待批改',submitted:now,updated:now}
+      if(w)Object.assign(w,update)
+      else c.inbox.unshift({...update,name:identity.name,lid:p.lid,uid,title:lesson.title,due:lesson.due,login:'student'})
+      c.reminders=c.reminders.filter(x=>!match(x))
+    }
+    if(!c.progress.some(match))c.progress.push({uid,lid:p.lid,updated:now})
+  }
+  if(action==='review'){
+    if(!p.feedback.trim())throw Error('请填写批改反馈')
+    Object.assign(w,{feedback:p.feedback.trim(),state:p.state,updated:now})
+    sample.history.unshift({...w})
+  }
+  return {}
+}

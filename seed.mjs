@@ -20,7 +20,7 @@ export function seed(run) {
   for(const [i,[title,lessons]] of courses.entries()) {
     run('INSERT INTO courses(owner,title,code,live) VALUES(1,?,?,1)',title,'DEMO00000'+i)
     for(const item of lessons) run('INSERT INTO lessons(cid,title,body,task) VALUES(?,?,?,?)',i+1,...item)
-    for(const uid of [2,3]) run('INSERT INTO members VALUES(?,?)',uid,i+1)
+    for(const uid of [2,3]) run('INSERT INTO members(uid,cid) VALUES(?,?)',uid,i+1)
   }
   for(const [uid,lid] of [[2,1],[2,2],[2,5],[3,3]]) run('INSERT INTO progress VALUES(?,?,?)',uid,lid,Date.now()+lid)
   run("INSERT INTO work(uid,lid,answer,feedback,state,updated) VALUES(2,5,'分母不同。','请补充两个分母分别代表哪些人。','需修改',?)",Date.now())

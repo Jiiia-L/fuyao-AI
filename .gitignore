@@ -2,3 +2,7 @@ data/
 .env*
 node_modules/
 *.sqlite*
+
+test-db-*/
+Offline.html
+.DS_Store
