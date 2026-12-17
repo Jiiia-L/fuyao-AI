@@ -88,7 +88,7 @@ test('演示库：用真实接口数据执行前端渲染和操作',async t=>{
       return {ok:true,json:()=>request(action,data)}
     }
   })
-  const modules=await Promise.all(['course.mjs','reader.mjs','editor.mjs','app.js'].map(async name=>{
+  const modules=await Promise.all(['course.mjs','reader.mjs','document.mjs','editor.mjs','clips.mjs','writer.mjs','app.js'].map(async name=>{
     const source=await fetch(url+'/'+name)
     assert.equal(source.status,200)
     return (await source.text()).replaceAll('export function','function').replace(/^import .*$/gm,'')

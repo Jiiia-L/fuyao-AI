@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { snapshot,restoreToEmpty } from './storage.mjs'
 import { migrate } from './migrate.mjs'
 import { editPlan,validatePlan,preparePlan } from './public/course.mjs'
+import {mediaLibrary} from './media.mjs'
 import { seed } from './seed.mjs'
 
 process.umask(0o077)
@@ -30,6 +31,7 @@ if(command==='--backup'){
   process.exit(0)
 }
 migrate(db,()=>console.error('升级前已保存快照',backup()))
+const media=mediaLibrary(db)
 const run = (sql,...args)=>db.prepare(sql).run(...args)
 const one = (sql,...args)=>db.prepare(sql).get(...args)
 const all = (sql,...args)=>db.prepare(sql).all(...args)
@@ -188,6 +190,7 @@ function compose(u,b) {
     original=all('SELECT * FROM lessons WHERE cid=? ORDER BY position,id',c.id)
   }
   const plan=checkedPlan(b.plan,original,live)
+  media.save(u.id,plan.lessons,b.clips)
   if(!c){
     c={id:run('INSERT INTO courses(owner,title,code) VALUES(?,?,?)',u.id,plan.title,token(6).toUpperCase()).lastInsertRowid}
   }
@@ -330,14 +333,24 @@ async function api(req,res,b) {
     return result
   })
 }
-const files={'/reader.mjs':['reader.mjs','text/javascript'],'/editor.mjs':['editor.mjs','text/javascript'],'/course.mjs':['course.mjs','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/mountains.svg':['mountains.svg','image/svg+xml']}
+function currentUser(req){
+  const hash=digest(req.headers.cookie?.match(new RegExp('(?:^|; *)'+(demo?'fy_demo':'fy')+'=([a-f0-9]{64})(?:;|$)'))?.[1]||'')
+  return one('SELECT u.id,u.teacher FROM users u JOIN sessions s ON s.uid=u.id WHERE s.hash=? AND s.expires>?',hash,Date.now())
+}
+const files={'/document.mjs':['document.mjs','text/javascript'],'/writer.mjs':['writer.mjs','text/javascript'],'/clips.mjs':['clips.mjs','text/javascript'],'/reader.mjs':['reader.mjs','text/javascript'],'/editor.mjs':['editor.mjs','text/javascript'],'/course.mjs':['course.mjs','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/mountains.svg':['mountains.svg','image/svg+xml']}
 createServer(async(req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer')
   res.setHeader('Cache-Control','no-store')
   res.setHeader('X-Content-Type-Options','nosniff')
-  res.setHeader('Content-Security-Policy',"default-src 'self'; media-src 'self' https:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+  res.setHeader('Content-Security-Policy',"default-src 'self'; media-src 'self' https: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
   res.setHeader('Content-Type','application/json; charset=utf-8')
   try {
+    const movie=req.url.match(/^\/clips\/([a-f0-9]{32})$/)
+    if(movie&&['HEAD','GET'].includes(req.method)){
+      const user=currentUser(req)
+      check(user,'请重新登录',401)
+      return media.serve(req,res,user,movie[1])
+    }
     if(req.method==='GET' && Object.hasOwn(files,req.url)) {
       const [path,type]=files[req.url]
       res.setHeader('Content-Type',type+'; charset=utf-8')
@@ -350,10 +363,12 @@ createServer(async(req,res)=>{
       check(host && host===req.headers.host)
     }
     check(req.headers['content-type']==='application/json' && req.headers['x-fuyao']==='1')
+    const withVideo=req.headers['x-fuyao-clips']==='1'
+    if(withVideo)check(currentUser(req)?.teacher)
     let size=0,parts=[]
-    for await(const part of req){size+=part.length;check(size<=2200000,'请求过大',413);parts.push(part)}
+    for await(const part of req){size+=part.length;check(size<=(withVideo?48000000:2200000),'请求过大',413);parts.push(part)}
     const body=JSON.parse(Buffer.concat(parts).toString())
-    check(body && typeof body.action==='string' && !Array.isArray(body) && Object.entries(body).every(([key,v])=> (body.action==='compose'&&key==='plan')||['number','string','boolean'].includes(typeof v)),'参数错误',400)
+    check(body && typeof body.action==='string' && !Array.isArray(body) && Object.entries(body).every(([key,v])=> (body.action==='compose'&&['plan','clips'].includes(key))||['number','string','boolean'].includes(typeof v)),'参数错误',400)
     check(!body.due&&!body.task&&!(Array.isArray(body.plan?.lessons)&&body.plan.lessons.some(l=>l?.task)),'课程格式已更新，请刷新旧页面',400)
     res.end(JSON.stringify(await api(req,res,body)))
   } catch(e) {

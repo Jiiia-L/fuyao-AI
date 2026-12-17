@@ -1,3 +1,4 @@
+import {manuscript,richDocument} from './document.mjs'
 import { coursePlan, preparePlan, suggestedTitle, readHandout } from './course.mjs'
 import { escapeHTML, lessonContent, announcement } from './reader.mjs'
 
@@ -23,7 +24,7 @@ export function beginEditing(course,cache) {
     changed:!!saved,recovered:!!saved,request:saved?cache.request:null,preview:false,
     protected:new Set(course?.progress?.map(p=>p.lid)||[]),
     original:course?.lessons||[],
-    showNotice:!!doc.notice,optional:{},removed:null
+    showNotice:!!doc.notice,removed:null,source:false,raw:null
   }
 }
 
@@ -104,10 +105,10 @@ function editableCopy(doc){
     lessons:doc.lessons.map(l=>({title:field(l?.title),body:field(l.body),
       resource:field(l.resource)}))}
 }
-export function draftFile(doc){
+export function draftFile(doc,clips={}){
   const draft=editableCopy(doc)
   if(JSON.stringify(draft.lessons).length>500000)throw Error('草稿过长，请先拆分为多门课')
-  return JSON.stringify({format:'fuyao-draft-v1',...draft})
+  return JSON.stringify({format:'fuyao-draft-v1',...draft,clips})
 }
 function readDraft(source){
   let data
@@ -133,7 +134,7 @@ export function appendHandout(state,source,filename) {
   doc.lessons=lessons
   state.changed=true
   state.request=null
-  state.optional={}
+  state.raw=null
   return pack.lessons.length
 }
 
@@ -159,15 +160,10 @@ export function cloneDocument(state) {
 function control(text,cmd,cls='plain',attributes='') {
   return `<button type="button" data-cmd="studio ${cmd}" class="${cls}" ${attributes}>${text}</button>`
 }
-function titleField(value,key,label,placeholder){
-  return `<input class="title-${key}" data-write="${key}" aria-label="${label}" maxlength="80" autocomplete="off" value="${escapeHTML(value)}" placeholder="${placeholder}">`
-}
-
 function outline(state){
   return `<aside class="outline-panel">
     <div class="line"><b>目录</b><small>${state.doc.lessons.length} 节</small></div>
     ${state.doc.lessons.map((row,i)=>control(`<span>${String(i+1).padStart(2,'0')}</span><span data-outline="${i}">${escapeHTML(suggestedTitle(row,i))}</span>`,'select '+i,'outline-entry'+(i===state.index?' selected':''),i===state.index?'aria-current="true"':'')).join('')}
-    ${state.preview?'':control('＋ 添加一节','add','append')}
   </aside>`
 }
 
@@ -184,50 +180,86 @@ function previewPage(state) {
     </section></div>`
 }
 
+
+const glyphs={
+  video:'M3 5h12v14H3zM15 10l6-4v12l-6-4',
+  link:'M10 13a5 5 0 007 .4l3-3a5 5 0 00-7-7l-2 2M14 11a5 5 0 00-7-.4l-3 3a5 5 0 007 7l2-2',
+  undo:'M8 4L3 9l5 5M3 9h11a6 6 0 110 12h-4',
+  redo:'M16 4l5 5-5 5m5-5H10a6 6 0 100 12h4',
+  ul:'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1',
+  ol:'M10 6h11M10 18h11M3 4l2-1v6M3 9h4M3 15a2 2 0 114 1l-4 5h4',
+  quote:'M5 5h5v7H5v2q0 3 4 4M14 5h5v7h-5v2q0 3 4 4',
+  code:'M7 6l-6 6 6 6M17 6l6 6-6 6M14 3l-4 18',
+  more:'M4 12h.4M12 12h.4M20 12h.4',
+  up:'M4 15l8-8 8 8',down:'M4 9l8 8 8-8',
+  back:'M20 12H4m6-6-6 6 6 6',
+  eye:'M2 12Q12 -4 22 12Q12 28 2 12ZM9 12a3 3 0 106 0 3 3 0 10-6 0'
+}
+function glyph(k){return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${glyphs[k]}"/></svg>`}
+function command(cmd,name,body,shortcut=''){
+  return `<button type="button" data-format="${cmd}" aria-label="${name}" title="${name}${shortcut?' · '+shortcut:''}">${body||glyph(cmd)}</button>`
+}
+function toolbar(source){
+  return `<div class="format-strip" role="toolbar" aria-label="正文格式">
+    <div class="format-scroll">
+      ${command('h2','小节标题','<strong>H₂</strong> 小节','## 空格')}
+      ${command('p','正文','正文')}
+      ${command('h3','小标题','H₃','### 空格')}
+      <i></i>
+      ${command('bold','加粗','<strong>B</strong>','⌘ / Ctrl B')}
+      ${command('italic','斜体','<em>I</em>','⌘ / Ctrl I')}
+      ${command('strike','删除线','<s>S</s>')}
+      ${command('ul','无序列表')}${command('ol','有序列表')}${command('quote','引用')}
+      ${command('code','代码块')}${command('link','插入链接','','⌘ / Ctrl K')}
+      <i></i>${command('video','插入视频',glyph('video')+' 视频')}
+    </div>
+    ${control(source?'富文本':'Markdown','mode','mode-switch','title="切换编辑方式"')}
+  </div>`
+}
+export function indexHTML(state){
+  const {lessons}=state.doc
+  return lessons.map((row,i)=>{
+    const label=row.title.trim()||(lessons.length===1?state.doc.title.trim()||'未命名课程':'未命名小节')
+    const selected=i===state.index
+    return `<div class="toc-row${selected?' current':''}">
+      ${control(`<span>${String(i+1).padStart(2,'0')}</span><span>${escapeHTML(label)}</span>`,'jump '+i,'outline-entry',selected?'aria-current="true"':'')}
+      ${lessons.length>1?`<div class="shift">${i?control(glyph('up'),'up '+i,'plain','aria-label="上移第 '+(i+1)+' 节"'):''}${i<lessons.length-1?control(glyph('down'),'down '+i,'plain','aria-label="下移第 '+(i+1)+' 节"'):''}</div>`:''}
+    </div>`
+  }).join('')
+}
 export function editorPage(state,course,offline,recoverable=false) {
-  const {doc,index,preview}=state
-  const row=doc.lessons[index]
-  const multi=doc.lessons.length>1
-  const fixed=state.protected.has(row.id)
-  const extra=state.optional[row.id]||{}
+  const {doc,preview,source}=state
   const publishing=course?.live?'发布更新':'发布课程'
-  const saved=state.unsaved?'浏览器无法暂存，请手动存草稿':state.recovered?'已恢复上次编辑':state.changed?(offline?(recoverable?'已暂存到此标签页':'仅本页有效'):'已暂存到此浏览器'):''
+  const saved=state.unsaved?'未能暂存，请下载草稿':state.recovered?'已恢复上次编辑':state.changed?(offline?(recoverable?'已暂存到此标签页':'仅本页有效'):'已暂存到此浏览器'):''
   const header=`<div class="editor-tools">
-    <div class="row">${control(preview?'← 继续编辑':'← 我的课程',preview?'back':'home','return')}
+    <div class="row">${control(glyph('back')+(preview?'继续编辑':'我的课程'),preview?'back':'home','return')}
     <small id="autosave" aria-live="polite">${saved}</small></div>
     <div class="row">
-      ${!preview?control('预览','preview'):''}
+      ${preview?'':control(glyph('more'),'more','more-actions','aria-label="更多" title="更多"')}
+      ${preview?'':control(glyph('eye')+'预览','preview','preview-btn')}
       ${preview?'':offline?control('下载草稿','backup','outline'):control('存草稿','draft','outline')}
       ${control(publishing,'publish','primary')}
     </div>
   </div>`
-  const warning=state.stale?`<div class="conflict">课程已经更新，本页保留了你的改动。
+  const warning=state.stale?`<div class="conflict">原课已在其他页面更新，本页保留了你的改动。
     ${control('另存为新课','clone','outline')}${control('载入最新版本','reset')}</div>`:''
   if(preview)return header+warning+previewPage(state)
-  const editing=`<section class="writing">
-    ${multi?`<div class="line"><small>第 ${index+1} 节</small><div class="row">
-      ${index?control('上移','up'):''}${index<doc.lessons.length-1?control('下移','down'):''}
-      ${fixed?'':control('移除','remove')}
-    </div></div>` : ''}
-    ${multi||extra.title||row.title&&row.title!==doc.title?titleField(row.title,'title','本节标题','本节标题（留空时自动生成）'):''}
-    <textarea data-write="body" rows="9" aria-label="学习内容" placeholder="在这里写课程内容，或直接粘贴视频、资料的 HTTPS 链接。">${escapeHTML(row.body)}</textarea>
-    ${extra.resource||row.resource?`<label>视频或资料链接<input data-write="resource" type="url" value="${escapeHTML(row.resource)}" maxlength="6000" placeholder="https://"></label>`:''}
-    <div class="row additions">
-      ${extra.resource||row.resource?'':control('＋ 资料链接','resource')}
-      ${multi?'':control('＋ 添加一节','add')}
-      ${state.showNotice?'':control('＋ 公告','notice')}
+  const body=source?`<textarea id="manuscript" aria-label="Markdown 正文" data-write="document" spellcheck="false" placeholder="## 小节标题&#10;在这里写课程内容…">${escapeHTML(state.raw??manuscript(doc))}</textarea>`:
+    `<div id="manuscript" class="prose" role="textbox" aria-label="学习内容" aria-multiline="true" contenteditable="true" data-write="document" data-empty="${!manuscript(doc).trim()}" data-placeholder="开始写课程内容，输入 ## 加空格创建小节…">${richDocument(doc)}</div>`
+  return header+warning+`<div class="desk">
+    <aside class="toc">
+      <div class="line"><b>课程目录</b><small id="section-count">${doc.lessons.length} 节</small></div>
+      <div id="live-outline">${indexHTML(state)}</div>
+      <div class="import-zone">${control('导入讲义','import','outline')}</div>
+    </aside>
+    <div class="sheet">
+      ${toolbar(source)}
+      <div class="paper">
+        <input class="title-name" data-write="name" maxlength="80" aria-label="课程名称" placeholder="课程标题" autocomplete="off" value="${escapeHTML(doc.title)}">
+        ${state.showNotice?`<label>课程公告<textarea data-write="notice" rows="2" maxlength="1200">${escapeHTML(doc.notice)}</textarea></label>`:''}
+        ${body}
+      </div>
+      <div class="editor-foot"><small>${offline?(recoverable?'关闭前请下载草稿或学员版。':'浏览器未能暂存，请下载草稿。'):course?.live?'发布更新后，学员将看到新版内容。':'小节标题会自动生成目录。'}</small><small id="wordCount">${doc.lessons.reduce((n,l)=>n+l.body.length,0)} 字</small></div>
     </div>
-    <div id="splitHint" hidden>${control('按讲义标题拆分为多节','split','outline')}</div>
-  </section>`
-  return header+warning+`<div class="editor-width ${multi?'wide':''}">
-    <div class="line editor-label"><small>${course?'编辑课程':'新建课程'}</small><div class="row">
-      ${control('导入讲义','import','outline')}
-      ${control('更多','more')}
-    </div></div>
-    ${titleField(doc.title,'name','课程名称','课程名称')}
-    ${state.showNotice?`<label>课程公告<textarea data-write="notice" rows="2" maxlength="1200">${escapeHTML(doc.notice)}</textarea></label>`:''}
-    ${state.removed?`<div class="row undo">已移除「${escapeHTML(suggestedTitle(state.removed.item,state.removed.at))}」${control('撤销','undo')}</div>`:''}
-    <div class="editor-layout ${multi?'':'solo'}">${multi?outline(state):''}${editing}</div>
-    <div class="editor-foot"><small>${offline?(recoverable?'离线体验 · 关闭前请下载草稿或学员版。':'浏览器未能暂存，刷新前请下载草稿。'):course?.live?'发布更新前，学员仍看到原内容。':'发布后才能邀请学员。'}</small><small id="wordCount">${row.body.length} 字</small></div>
   </div>`
 }

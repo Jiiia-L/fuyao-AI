@@ -148,3 +148,26 @@ export function readHandout(text,filename='') {
   if(lessons.some(x=>x.body.length>20000))throw Error('单节内容超过 20000 字，可用单独一行 --- 分节')
   return {title,lessons}
 }
+
+// Portable course videos are referenced by a content token, never by a local path.
+export function clipIds(lessons){
+  const ids=new Set()
+  for(const {body} of lessons){
+    for(const m of (body||'').matchAll(/^!\[视频\]\(clip:([a-f0-9]{32})\)[ \t]*$/gm))ids.add(m[1])
+  }
+  return [...ids]
+}
+export function validVideoHeader(bytes,type){
+  if(type==='video/mp4')return bytes.length>=12&&bytes[4]===102&&bytes[5]===116&&bytes[6]===121&&bytes[7]===112
+  if(type==='video/webm')return bytes[0]===26&&bytes[1]===69&&bytes[2]===223&&bytes[3]===163
+  return false
+}
+export function videoBudget(size){
+  if(size>32*1024*1024)throw Error('每门课的本地视频合计最多 32 MB，长视频请插入 HTTPS 播放链接')
+}
+export function mediaBlock(line){
+  const m=line.trim().match(/^!\[视频\]\((.+)\)$/)
+  if(!m)return ''
+  if(/^clip:[a-f0-9]{32}$/.test(m[1]))return m[1]
+  return materialUrl(m[1])
+}

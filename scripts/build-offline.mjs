@@ -18,7 +18,9 @@ for(const c of sample.courses) {
 }
 db.close()
 const moduleSource=file=>read(file).replace(/^import .*$/gm,'').replaceAll('export function','function')
-const modules=['course','reader','editor'].map(name=>moduleSource('public/'+name+'.mjs'))
+const modules=['course','reader','document','editor','clips','writer'].map(name=>moduleSource('public/'+name+'.mjs'))
+// Standalone files only use browser storage and embedded clips.
+modules[4]=modules[4].replace(/      if\(!blob&&!offlineMode\)\{[\s\S]*?\n      \}/,'')
 let js=moduleSource('public/app.js').replace('const offline=false','const offline=true')
 const start=js.indexOf('async function api(')
 const end=js.indexOf('let navigation=',start)

@@ -1,6 +1,7 @@
 """Opt-in smoke tests for the course editor and the actual packaged HTML."""
 from contextlib import contextmanager
 from pathlib import Path
+import base64
 import os
 import subprocess
 import shutil
@@ -36,15 +37,15 @@ def check(page, url, folder, offline):
     page.goto(url)
     if not offline:
         button(page, "教师体验").click()
-    button(page, "新建课程").click()
-    expect(page.locator("#editor input, #editor textarea")).to_have_count(2)
+    button(page, "创建课程").click()
+    expect(page.locator("#editor [data-write]")).to_have_count(2)
     for text in ["截止", "作业", "批改", "我的答案"]:
         assert text not in page.locator("body").inner_text()
     assert not page.locator('input[type="datetime-local"]').count()
     page.get_by_label("课程名称", exact=True).fill("两分钟读懂配色")
     page.get_by_label("学习内容", exact=True).fill("只保留一个强调色。")
     page.reload()
-    expect(page.get_by_label("学习内容", exact=True)).to_have_value("只保留一个强调色。")
+    expect(page.get_by_label("学习内容", exact=True)).to_have_text("只保留一个强调色。")
     expect(page.get_by_label("课程名称", exact=True)).to_have_value("两分钟读懂配色")
     if offline:
         with page.expect_download() as result:
@@ -53,12 +54,12 @@ def check(page, url, folder, offline):
         result.value.save_as(draft)
         fresh = page.context.new_page()
         fresh.goto(url)
-        button(fresh, "新建课程").click()
+        button(fresh, "创建课程").click()
         button(fresh, "导入讲义").click()
         fresh.locator("#handout").set_input_files(draft)
         expect(fresh.locator('[name="filename"]')).to_have_value("draft.json")
         button(fresh, "导入课程").click()
-        expect(fresh.get_by_label("学习内容", exact=True)).to_have_value("只保留一个强调色。")
+        expect(fresh.get_by_label("学习内容", exact=True)).to_have_text("只保留一个强调色。")
         fresh.close()
     button(page, "发布课程").click()
     expect(page.locator("dialog")).to_contain_text("课程已发布")
@@ -82,7 +83,7 @@ def check(page, url, folder, offline):
     page.reload()
     expect(page.locator(".reading")).to_contain_text("已结课")
     button(page, "切换教师").click()
-    button(page, "新建课程").click()
+    button(page, "创建课程").click()
     button(page, "导入讲义").click()
     page.get_by_label("讲义正文").fill("# 设计基础\n## 色彩\n蓝色\n## 字体\n字重")
     button(page, "导入课程").click()
@@ -112,6 +113,60 @@ def check(page, url, folder, offline):
     expect(page.locator("dialog")).to_contain_text("已学")
     for text in ["作业", "批改", "我的答案", "提交", "待跟进"]:
         assert text not in page.locator("body").inner_text()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    button(page, "关闭").click()
+    button(page, "教学工作台").click()
+    button(page, "创建课程").click()
+    page.get_by_label("课程名称", exact=True).fill("用标题建课")
+    button(page, "Markdown").click()
+    page.get_by_label("Markdown 正文").fill("## 第一小节\n**开场** 与 *例子*\n### 小标题\n- 示例\n## 第二小节\n讲解")
+    expect(page.locator("#live-outline .outline-entry")).to_have_count(2)
+    button(page, "富文本").click()
+    expect(page.locator("#manuscript h2")).to_have_count(2)
+    expect(page.locator("#manuscript strong")).to_have_text("开场")
+    expect(page.locator("#manuscript li")).to_have_text("示例")
+    page.locator("#manuscript p").last.click()
+    page.keyboard.press("End")
+    page.keyboard.press("Enter")
+    page.keyboard.type("## ")
+    page.keyboard.insert_text("第三小节")
+    page.keyboard.press("Enter")
+    page.keyboard.insert_text("关键观点")
+    expect(page.locator("#live-outline .outline-entry")).to_have_count(3)
+    page.keyboard.press("Shift+Home")
+    button(page, "加粗").click()
+    expect(page.locator("#manuscript")).to_contain_text("关键观点")
+    page.keyboard.press("End")
+    button(page, "插入视频").click()
+    page.locator('[name="movie"]').set_input_files({
+        "name": "clip.webm", "mimeType": "video/webm", "buffer": base64.b64decode("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIoEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIS7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WISh+hfWtVghWcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QT3kNV4JCwgTC6gSCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WISh+hfWtVghVnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z16ueBAKO3gQAAgJACAJ0BKjAAIAAARwiFhYiFhIgCAgJ08pV0gnGwAP79Aa5V6vMq/+6ev/9p6//2nr+SgKOVgQFNALEBAAQQjAAYABhYL/QACIAAo5WBApsAsQEABBCMABgAGFgv9AAIgAAcU7trkbuPs4EAt4r3gQHxggGj8IED")
+    })
+    button(page, "插入视频").last.click()
+    expect(page.locator("#manuscript video")).to_have_count(1)
+    page.wait_for_function("document.querySelector('#manuscript video')?.readyState >= 1")
+    page.reload()
+    expect(page.locator("#manuscript h2")).to_have_count(3)
+    expect(page.locator("#manuscript strong").last).to_have_text("关键观点")
+    page.locator("#live-outline .outline-entry").last.click()
+    button(page, "预览").click()
+    expect(page.locator(".reading h1")).to_have_text("第三小节")
+    page.wait_for_function("document.querySelector('.reading video')?.readyState >= 1")
+    button(page, "发布课程").click()
+    expect(page.locator("dialog")).to_contain_text("课程已发布")
+    with page.expect_download() as result:
+        button(page, "下载学员版").click()
+    path = folder / "video-reader.html"
+    result.value.save_as(path)
+    portable = page.context.new_page()
+    portable.set_default_timeout(8000)
+    portable.goto(path.as_uri())
+    expect(portable.locator("section")).to_have_count(3)
+    portable.wait_for_function("document.querySelector('video')?.readyState >= 1")
+    expect(portable.locator("section").last.locator("strong")).to_have_text("关键观点")
+    portable.close()
+    button(page, "切换到学员并进入此课").click()
+    page.locator(".outline-panel .outline-entry").last.click()
+    page.wait_for_function("document.querySelector('.reading video')?.readyState >= 1")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
 

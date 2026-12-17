@@ -1,6 +1,6 @@
 // Keep the rehearsal within this tab and this file. Browsers that disallow
 // sessionStorage on file: URLs continue to work in memory, with explicit warnings.
-const tabKey='fuyao-offline-v5-'+location.pathname
+const tabKey='fuyao-offline-v6-'+location.pathname
 let tabStorage
 let identity=sample.teacher
 let firstDrafts={}
