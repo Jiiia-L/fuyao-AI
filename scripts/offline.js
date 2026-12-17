@@ -16,7 +16,16 @@ try{
   if(saved&&Array.isArray(saved.courses))sample.courses=saved.courses
   classroomStored=!!tabStorage
   if(session?.getItem(tabKey+'-role')==='student')identity=sample.student
-  firstDrafts=JSON.parse(session?.getItem(previous+'-notes')||'{}')||{}
+  if(!tabStorage?.getItem(tabKey+'-migrated')){
+    const oldNotes=JSON.parse(session?.getItem(previous+'-notes')||'{}')||{}
+    for(const [key,value] of Object.entries(oldNotes)){
+      if(!tabStorage?.getItem(notesPrefix+key)){
+        firstDrafts[key]=value
+        tabStorage?.setItem(notesPrefix+key,value)
+      }
+    }
+    tabStorage?.setItem(tabKey+'-migrated','1')
+  }
   const store=tabStorage||session
   for(const k of Object.keys(store||{})){
     if(k.startsWith(notesPrefix))firstDrafts[k.slice(notesPrefix.length)]=store.getItem(k)

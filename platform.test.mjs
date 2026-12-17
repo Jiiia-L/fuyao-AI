@@ -350,3 +350,108 @@ test('视频只能由所属教师和已加入的学员访问，草稿与暂停�
   await a('publish',change)
   assert.equal((await student.movie(id)).status,404)
 })
+
+test('图片草稿跨登录保存，仅在发布后向同课学员提供，更新和撤销不破坏原课',async t=>{
+  const {client}=await fixture(t)
+  const teacher=client(),other=client(),student=client()
+  await teacher('login',{login:'mentor',password})
+  await other('login',{login:'other',password})
+  const id='7'.repeat(32)
+  const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const body='第一段\n![图注](image:'+id+')\n最后一段'
+  const plan={title:'',lessons:[{id:-1,body}]}
+  const initial={plan,mode:'draft',request:'save_picture_draft_01',clips:{[id]:image}}
+  await teacher('compose',{...initial,clips:{[id]:'data:image/png;base64,PHN2Zz4='}},400)
+  await teacher('compose',{...initial,clips:{[id]:'data:video/webm;base64,GkXfow=='}},400)
+  const first=await teacher('compose',initial)
+  const again=await teacher('compose',initial)
+  assert.equal(first.id,again.id)
+  assert.equal(first.edit,again.edit)
+  assert.equal(again.replay,true)
+  assert.equal((await other.movie(id)).status,404)
+  await other('compose',{...initial,request:'picture_other_owner01'},403)
+  await teacher('logout')
+  await teacher('login',{login:'mentor',password})
+  const saved=(await teacher('load')).courses[0]
+  assert.equal(saved.draft.title,'')
+  assert.equal(saved.draft.savedAt,first.savedAt)
+  assert.equal(saved.draft.lessons[0].body,body)
+  assert.doesNotMatch(JSON.stringify(saved),/data:image/)
+  const draftRef={cid:saved.id,version:saved.version,edit:saved.edit}
+  await teacher('compose',{mode:'publish',request:'publish_picture_01',plan:{...saved.draft,title:'插图课'},...draftRef})
+  await student('register',{login:'ying',name:'小应',password,code:saved.code})
+  const file=await student.movie(id)
+  assert.equal(file.headers.get('Content-Type'),'image/png')
+  assert.equal(Buffer.from(await file.arrayBuffer()).toString('base64'),image.split(',')[1])
+  const c=(await teacher('load')).courses[0]
+  const next={cid:c.id,version:c.version,edit:c.edit,mode:'draft',request:'picture_revision_01',
+    plan:{title:'插图课',lessons:[{id:c.lessons[0].id,body:'更新后不带图片'}]}}
+  const saved2=await teacher('compose',next)
+  assert.equal((await student.movie(id)).status,200)
+  assert.equal((await student('load')).courses[0].lessons[0].body,body)
+  await teacher('deleteDraft',{...draftRef,version:saved2.version,edit:saved2.edit},409)
+  await teacher('compose',{...next,mode:'publish',edit:saved2.edit,request:'picture_revision_02'})
+  assert.equal((await student.movie(id)).status,404)
+})
+
+test('删除草稿只可操作自己未发布的指定版本',async t=>{
+  const {client}=await fixture(t)
+  const a=client(),b=client()
+  await a('login',{login:'mentor',password})
+  await b('login',{login:'other',password})
+  const {id,version,edit}=await a('compose',{plan:{title:'备课',lessons:[{id:-1,body:'未完成'}]},mode:'draft',request:'draft_for_delete_1'})
+  const params={cid:id,version,edit}
+  await b('deleteDraft',params,403)
+  await a('deleteDraft',{...params,edit:edit-1},409)
+  assert.equal((await a('load')).courses.length,1)
+  await a('deleteDraft',params)
+  assert.equal((await a('load')).courses.length,0)
+})
+
+test('慢速保存期间可以续写，首个保存回执丢失后重试不重复建课',async t=>{
+  const {client,url}=await fixture(t,true)
+  const send=client()
+  await send('demo',{teacher:true})
+  const app={},box={querySelector(){return {}}}
+  const localStorage={setItem(k,x){this[k]=x},getItem(k){return this[k]},removeItem(k){delete this[k]}}
+  let release,arrive,lose=true
+  const pending=new Promise(resolve=>{release=resolve})
+  const sent=new Promise(resolve=>{arrive=resolve})
+  const ctx=vm.createContext({
+    document:{querySelector:q=>q==='#app'?app:box,addEventListener(){}},
+    window:{addEventListener(){},scrollTo(){}},location:{hash:''},localStorage,
+    URL,crypto:globalThis.crypto,setTimeout(){},clearTimeout(){},
+    fetch:async(path,options)=>{
+      const {action,...params}=JSON.parse(options.body)
+      const result=await send(action,params)
+      if(action==='compose'&&lose){
+        lose=false
+        arrive()
+        await pending
+        throw new TypeError('connection interrupted')
+      }
+      return {ok:true,json:()=>result}
+    }
+  })
+  const modules=await Promise.all(['course.mjs','reader.mjs','document.mjs','editor.mjs','clips.mjs','writer.mjs','app.js'].map(async name=>
+    (await (await fetch(url+'/'+name)).text()).replaceAll('export function','function').replace(/^import .*$/gm,'')))
+  const run=code=>vm.runInContext(code,ctx)
+  await run(modules.join('\n'))
+  await run("execute('new')")
+  run("typeInEditor('name','不会丢的教案');typeInEditor('body','第一段')")
+  const first=run('saveDraft(studio,true)')
+  await sent
+  run("typeInEditor('body','第一段和刚刚输入的第二段')")
+  assert.match(run("readStudioCache(studio.slot).doc.lessons[0].body"),/第二段/)
+  release()
+  await assert.rejects(first,/连接中断/)
+  assert.equal(run("studio.saveError"),true)
+  await run('saveDraft(studio,true)')
+  assert.equal(run('studio.changed'),false)
+  const all=(await send('load')).courses
+  assert.equal(all.length,4)
+  assert.equal(all[0].draft.lessons[0].body,'第一段和刚刚输入的第二段')
+  assert.equal(run('newDrafts().length'),0)
+  assert.equal(run('draftShelf().count'),1)
+  assert.equal(run('readStudioCache(studio.cid)'),null)
+})

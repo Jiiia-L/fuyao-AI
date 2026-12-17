@@ -308,7 +308,14 @@ function showEditor(course){
 }
 function assets(){
   const scope=offline?'file:'+location.pathname+':':draftPrefix()
-  return localMedia(scope,offline,flash)
+  const media=localMedia(scope,offline,message=>{
+    if(offline&&studio&&media.atRisk(studio.doc.lessons)){
+      studio.unsaved=true
+      paintSave()
+    }
+    flash(message)
+  })
+  return media
 }
 function paintSave(){
   const label=document.querySelector('#autosave')
@@ -339,13 +346,28 @@ function recordDraft(){
 async function writeDraft(state){
   const oldKey=state.cid||state.slot
   const route=location.hash
-  const payload=saveCommand(state,'draft',keyForWrite)
+  // A lost response may still have created the course. Replay that request
+  // before pushing newer text, so a retry never creates a duplicate draft.
+  const retry=state.retryDraft
+  const payload=retry||saveCommand(state,'draft',keyForWrite)
   state.writing=payload.request
   storeStudio(state)
   const media=assets()
   const clips=await media.gather(payload.plan.lessons,false)
   if(Object.keys(clips).length)payload.clips=clips
-  const result=await api('compose',payload)
+  let result
+  try{
+    result=await api('compose',payload)
+    state.retryDraft=null
+  }catch(e){
+    if(!e.status){
+      delete payload.clips
+      state.retryDraft=payload
+      throw Error('连接中断，请重试保存')
+    }
+    state.retryDraft=null
+    throw e
+  }
   media.confirmed(payload.plan.lessons)
   if(state!==studio)return
   let c=courses.find(x=>x.id===result.id)
@@ -366,6 +388,7 @@ async function writeDraft(state){
   }else{
     storeStudio(state)
     if(oldKey!==c.id&&!state.unsaved)clearStudio(oldKey)
+    if(retry)return writeDraft(state)
     scheduleDraft(state)
   }
 }
@@ -465,6 +488,7 @@ async function studioAction(op,at,fields){
       await studioAction('backup')
       return flash('浏览器无法完整保存，已为你下载草稿')
     }
+    if(!offline&&studio.changed)return flash('有新修改，将继续自动保存')
     return flash(offline?'草稿已保存在此浏览器':'草稿已保存到课堂')
   }
   if(op==='caption'){
@@ -550,6 +574,7 @@ async function studioAction(op,at,fields){
     clearTimeout(studio.saveTimer)
     if(studio.saving)await studio.saving
     clearTimeout(studio.saveTimer)
+    if(studio.retryDraft)await saveDraft(studio)
     const payload=saveCommand(studio,op,keyForWrite)
     storeStudio()
     const editor=document.querySelector('#editor')
@@ -818,6 +843,9 @@ document.addEventListener('keydown',e=>{
     e.preventDefault()
     perform('studio draft')
   }
+})
+window.addEventListener('online',()=>{
+  if(studio?.saveError)scheduleDraft(studio)
 })
 window.addEventListener('beforeunload',e=>{
   if(studio?.adding||studio?.unsaved){

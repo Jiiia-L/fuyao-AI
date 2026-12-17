@@ -280,7 +280,10 @@ body:has(#editor){background:#f7f8f6}
 .format-strip button{height:35px;min-width:32px;padding:0 8px;font-family:inherit;font-size:14px;color:#38524c;flex-shrink:0;border-radius:7px;white-space:nowrap;gap:6px}
 .format-strip button:is(:hover,[aria-pressed=true]){background:#e6f2ed;color:#065b4b}
 .format-strip button[data-format=h2]{font-weight:600}
-.format-strip button[data-format=video]{font-weight:600;color:var(--green)}
+.format-strip button:is([data-format=video],[data-format=picture]){font-weight:600;color:var(--green)}
+@media(min-width:601px) and (max-width:1150px){
+  .format-strip [data-format=picture],.format-strip [data-format=video],.format-strip [data-format=h2]{order:-1}
+}
 .format-strip .mode-switch{font-size:12px;letter-spacing:.02em;color:#48685e;background:#f3f6f3;margin-left:6px}
 .format-strip em,.format-strip s,.format-strip strong{font-size:16px}
 .format-strip em{font-family:Georgia,serif;font-weight:600}

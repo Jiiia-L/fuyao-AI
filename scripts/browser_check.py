@@ -62,6 +62,31 @@ def check_picture(page, selector, caption):
     expect(picture).to_have_js_property("naturalHeight", 12)
 
 
+def check_blocked_storage(context, url, folder):
+    page = context.new_page()
+    page.set_default_timeout(8000)
+    page.add_init_script("""for (const key of ['localStorage', 'sessionStorage', 'indexedDB']) {
+      Object.defineProperty(window, key, {get(){throw new DOMException("storage disabled", "SecurityError")}})
+    }""")
+    page.goto(url)
+    button(page, "创建课程").click()
+    page.get_by_label("学习内容", exact=True).fill("保留本机副本")
+    expect(page.locator("#autosave")).to_contain_text("保存未完成")
+    button(page, "插入图片").click()
+    page.locator('[name="picture"]').set_input_files({
+        "name": "safe-copy.png", "mimeType": "image/png", "buffer": sample_png()
+    })
+    button(page, "插入图片").last.click()
+    check_picture(page, "#manuscript img", "课程插图")
+    with page.expect_download() as result:
+        button(page, "保存草稿").click()
+    backup = folder / "blocked-backup.json"
+    result.value.save_as(backup)
+    raw = backup.read_text(encoding="utf-8")
+    assert "data:image/png;base64" in raw and "保留本机副本" in raw
+    page.close()
+
+
 def check_drafts(context, url, folder, offline):
     errors = []
 
@@ -90,6 +115,7 @@ def check_drafts(context, url, folder, offline):
     button(page, "保存图注").click()
     check_picture(page, "#manuscript img", "图一 · 结构")
     expect(page.locator("#autosave")).to_contain_text("草稿已存本机" if offline else "草稿已存课堂")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.close()
 
     # Reopen from the teacher dashboard, with a fresh sessionStorage.
@@ -367,6 +393,8 @@ if __name__ == "__main__":
                         check(page, (ROOT / "Offline.html").as_uri() if offline else url, folder, offline)
                         page.close()
                         check_drafts(context, (ROOT / "Offline.html").as_uri() if offline else url, folder, offline)
+                        if offline:
+                            check_blocked_storage(context, (ROOT / "Offline.html").as_uri(), folder)
                         print("PASSED", "offline" if offline else "server", width)
                     finally:
                         context.close()

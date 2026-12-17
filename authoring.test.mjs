@@ -196,3 +196,46 @@ test('仅将可播放的视频计入本地素材，代码示例不打包，重�
   assert.deepEqual(clipIds([{body:'```\n'+example}]),[])
   assert.equal(lessonContent({id:3,body}).match(/<video /g).length,2)
 })
+
+import {checkBudget,validImageHeader,mediaRefs,imageBlock,imageMarkup} from './public/course.mjs'
+
+test('图片图注随草稿和学员版往返，代码中的标记不会带走素材',()=>{
+  const id='d'.repeat(32),sample='a'.repeat(32)
+  const text=imageMarkup('image:'+id,'示意图 ] <b> & "')
+  const refs=mediaRefs([{body:[text,'```',imageMarkup('image:'+sample),'```',text].join('\n')}])
+  assert.deepEqual([...refs],[[id,'image']])
+  assert.deepEqual(imageBlock(text),{url:'image:'+id,alt:'示意图 ］ <b> & "'})
+  for(const bad of ['data:image/svg+xml,bad','file:///secret','javascript:foo','http://host','https://evil:foo@host'])assert.equal(imageBlock('![x]('+bad+')'),null)
+  const course={title:'阅读一张图',notice:'',live:1,lessons:[{title:'细节',resource:'',body:'前\n'+text+'\n后\n![](https://example.org/a.jpg)',id:44}]}
+  const data='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const html=learnerFile(course,{[id]:data,[sample]:'PRIVATE'})
+  assert.doesNotMatch(html,/PRIVATE|<button|示意图 ］ <b>/)
+  for(const result of [html,richDocument(course),lessonContent(course.lessons[0])]){
+    assert.match(result,/alt="示意图 ］ &lt;b&gt; &amp; &quot;"/)
+    assert.match(result,/src="https:\/\/example.org\/a.jpg"/)
+    assert.equal(result.match(/<img /g).length,2)
+  }
+  assert.equal(parseWorkbook(html).lessons[0].body,course.lessons[0].body)
+  assert.throws(()=>learnerFile(course,{[id]:'data:video/mp4;base64,AAAA'}),/图片/)
+  assert.ok(validImageHeader(Buffer.from(data.split(',')[1],'base64'),'image/png'))
+  assert.ok(!validImageHeader(Buffer.from('<svg></svg>'),'image/png'))
+  assert.throws(()=>checkBudget({image:0},'image',9*1024*1024),/单张/)
+  assert.throws(()=>checkBudget({image:16*1024*1024},'image',1),/合计/)
+})
+
+test('未命名的半成品保留标题、Markdown 原文和当前节，发布时仍检查课名',()=>{
+  const state=beginEditing()
+  state.doc.lessons=splitManuscript('## 一\n起点\n## 二\n').rows
+  state.source=true
+  state.raw='## 一\n起点\n## 二\n'
+  state.index=1
+  editorUpdate(state,'notice','还有一节要补充')
+  const cmd=saveCommand(state,'draft',()=> 'typed_not_named_0001')
+  assert.equal(cmd.plan.title,'')
+  const next=beginEditing(null,JSON.parse(JSON.stringify(editorSnapshot(state))))
+  assert.equal(next.raw,state.raw)
+  assert.equal(next.index,1)
+  assert.equal(next.doc.notice,state.doc.notice)
+  assert.throws(()=>saveCommand(next,'publish',()=>0),/名字/)
+  assert.match(editorPage(next,null,true,true),/保存草稿/)
+})
