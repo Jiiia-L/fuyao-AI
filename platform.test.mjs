@@ -482,3 +482,41 @@ test('慢速保存期间可以续写，首个保存回执丢失后重试不重�
   assert.equal(run('draftShelf().count'),1)
   assert.equal(run('readStudioCache(studio.cid)'),null)
 })
+
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import {mediaLibrary} from './media.mjs'
+
+test('观看凭证仅用于当前登录和课节，续期后无活动两分钟失效',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec(readFileSync('schema.sql','utf8'))
+  let time=0
+  const library=mediaLibrary(db,()=>time)
+  const student={id:2,teacher:0,session:'login-one'}
+  const key='7'.repeat(32),other='8'.repeat(32)
+  const cells=[key,other].map(id=>({body:'![视频](clip:'+id+')'}))
+  db.exec(`INSERT INTO users(id,login,teacher) VALUES(1,'mentor',1),(2,'learner',0);
+    INSERT INTO courses(id,owner,title,code,live) VALUES(1,1,'看图','ABCDEF',1);
+    INSERT INTO members(uid,cid) VALUES(2,1);`)
+  for(const [i,lesson] of cells.entries())db.prepare('INSERT INTO lessons(id,cid,body) VALUES(?,1,?)').run(i+1,lesson.body)
+  const video='data:video/webm;base64,GkXfow=='
+  library.save(1,cells,{[key]:video,[other]:video})
+  const page={cid:1,lid:1,version:1}
+  const req={method:'HEAD',headers:{'sec-fetch-dest':'video','sec-fetch-site':'same-origin'}}
+  const res={setHeader(){},end(){return 200}}
+  const {grant}=library.authorize(student,student.session,page)
+  const view=(id=key)=>library.serve(req,res,student,id,grant)
+  assert.equal(view(),200)
+  assert.throws(()=>view(other),e=>e.status===404)
+  assert.throws(()=>library.serve(req,res,{...student,session:'login-two'},key,grant),e=>e.status===404)
+  time=110000
+  assert.equal(library.authorize(student,student.session,{...page,grant}).grant,grant)
+  time=200000
+  assert.equal(view(),200)
+  time=230000
+  assert.throws(()=>view(),e=>e.status===404)
+  const replacement=library.authorize(student,student.session,{...page,grant})
+  assert.notEqual(replacement.grant,grant)
+  assert.throws(()=>view(),e=>e.status===404)
+})

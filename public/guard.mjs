@@ -22,7 +22,7 @@ export function guardCSS(){
 .guard .g-cover{display:none;color:#e6eeea;background:#152b27;line-height:1.6;place-items:center;font-size:14px;text-align:center;margin:0;z-index:2}
 .guard.g-locked .g-screen{min-height:98px;min-width:min(100%,218px)}
 .guard.g-locked .g-cover{display:grid}
-.guard.g-locked :is(video,img,canvas),.guard.g-away :is(video,img,canvas){visibility:hidden}
+.guard:not(.g-ready) :is(video,img),.guard.g-locked :is(video,img,canvas),.guard.g-away :is(video,img,canvas){visibility:hidden}
 .guard.g-away .g-screen{background:#152b27}
 .guard .g-tools{color:white;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;padding:8px 12px;background:#102322;font:13px/1.3 system-ui,sans-serif}
 .guard .g-tools button,.guard .g-tools select{font:inherit;color:inherit;background:none;border:0;padding:5px;display:grid;place-items:center;min-width:30px;width:auto;margin:0;height:32px;cursor:pointer;border-radius:6px}
@@ -60,7 +60,8 @@ export function protectMedia(root,label,authorize=null){
   const lifecycle=new AbortController()
   const on=(target,event,f,more={})=>target.addEventListener(event,f,{signal:lifecycle.signal,...more})
   const videos=[],draws=[],sources=[]
-  let expanded=null,disposed=false,grant='',checking=null,serial=0
+  const visible=new Set()
+  let expanded=null,disposed=false,grant='',checking=null,serial=0,expiry,timeout
   const icons={
     play:'M6 4l13 8-13 8z',pause:'M8 5v14M16 5v14',
     sound:'M3 9v6h4l5 4V5L7 9zM16 8q4 4 0 8M19 4q8 8 0 16',
@@ -127,6 +128,7 @@ export function protectMedia(root,label,authorize=null){
     ctx.fillStyle='rgba(255,255,255,.78)'
     ctx.fillText(text,left+box/2,mid,box*.92)
     ctx.restore()
+    canvas.closest('[data-guard]')?.classList.add('g-ready')
   }
   function pauseAll(){
     for(const v of videos)if(!v.paused)v.pause()
@@ -144,13 +146,24 @@ export function protectMedia(root,label,authorize=null){
       }
     }
   }
+  function expired(){
+    if(disposed)return
+    grant=''
+    serial++
+    checking=null
+    lock('授权已失效，请刷新课程',true)
+  }
   async function verify(){
     if(!authorize||disposed||document.hidden)return
     if(checking)return checking
     const seq=++serial
     checking=(async()=>{
       try{
-        const next=await authorize(grant)
+        const response=await Promise.race([
+          authorize(grant),
+          new Promise((_,reject)=>{timeout=window.setTimeout(()=>reject(Error('验证超时')),12000)})
+        ])
+        const next=response.grant
         if(seq!==serial||disposed||document.hidden)return
         for(const entry of sources){
           const {asset,id,external}=entry
@@ -161,12 +174,17 @@ export function protectMedia(root,label,authorize=null){
           if(position>0)asset.currentTime=position
         }
         grant=next
+        window.clearTimeout(expiry)
+        expiry=window.setTimeout(expired,response.expiresIn)
         lock('')
       }catch{
         if(seq!==serial||disposed)return
         grant=''
+        window.clearTimeout(expiry)
         lock('暂时无法验证访问权限，请刷新课程',true)
-      }finally{if(seq===serial)checking=null}
+      }finally{
+        if(seq===serial){checking=null;window.clearTimeout(timeout)}
+      }
     })()
     return checking
   }
@@ -224,7 +242,7 @@ export function protectMedia(root,label,authorize=null){
     on(seek,'input',()=>{if(Number.isFinite(v.duration))v.currentTime=Number(seek.value)})
     on(rate,'change',()=>{v.playbackRate=Number(rate.value)})
     on(volume,'input',()=>{v.volume=Number(volume.value);v.muted=!v.volume})
-    on(sound,'click',()=>{if(!v.volume)v.volume=1;else v.muted=!v.muted})
+    on(sound,'click',()=>{if(!v.volume){v.volume=1;v.muted=false}else v.muted=!v.muted})
     on(full,'click',expand)
     on(document,'fullscreenchange',refresh)
     on(document,'keydown',e=>{if(e.key==='Escape'&&expanded===item)expand()})
@@ -240,6 +258,14 @@ export function protectMedia(root,label,authorize=null){
     for(const event of ['loadedmetadata','timeupdate','durationchange','volumechange','pause','ended'])on(v,event,refresh)
     refresh()
   }
+  const inView=typeof IntersectionObserver!=='undefined'?new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(isIntersecting){
+        visible.add(target)
+        paint(target,target.parentNode.querySelector('video,img'))
+      }else visible.delete(target)
+    }
+  }):null
   const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(entries=>{
     for(const entry of entries)paint(entry.target,entry.target.parentNode.querySelector('video,img'))
   }):null
@@ -251,12 +277,23 @@ export function protectMedia(root,label,authorize=null){
     const draw=()=>paint(mark,asset)
     draws.push(draw)
     observer?.observe(mark)
+    inView?.observe(mark)
     sources.push({asset,id:asset.dataset.clip,external:asset.getAttribute('src')})
     if(asset.tagName==='VIDEO'){installVideo(item,screen,asset);on(asset,'loadedmetadata',draw)}
-    else on(asset,'load',draw)
+    else{
+      on(asset,'load',()=>{item.querySelector('.g-error')?.remove();draw()})
+      on(asset,'error',()=>{
+        if(!asset.getAttribute('src')||item.querySelector('.g-error'))return
+        const tip=document.createElement('div')
+        tip.className='g-error'
+        tip.textContent='图片暂时无法显示，请刷新课程或联系教师。'
+        item.append(tip)
+      })
+    }
     draw()
   }
   function away(){
+    window.clearTimeout(timeout)
     serial++
     checking=null
     pauseAll()
@@ -276,13 +313,21 @@ export function protectMedia(root,label,authorize=null){
   if(authorize)lock('正在验证课堂访问权限…')
   if(document.hidden)away()
   else verify()
-  const clock=window.setInterval(()=>{if(!document.hidden)for(const draw of draws)draw()},1000)
+  const clock=window.setInterval(()=>{
+    if(document.hidden)return
+    if(inView){
+      for(const mark of visible)paint(mark,mark.parentNode.querySelector('video,img'))
+    }else for(const draw of draws)draw()
+  },1000)
   const heartbeat=authorize?window.setInterval(verify,25000):null
   return ()=>{
     disposed=true
     pauseAll()
     lifecycle.abort()
     observer?.disconnect()
+    inView?.disconnect()
+    window.clearTimeout(expiry)
+    window.clearTimeout(timeout)
     window.clearInterval(clock)
     if(heartbeat)window.clearInterval(heartbeat)
     if(expanded)expanded.classList.remove('g-wide')

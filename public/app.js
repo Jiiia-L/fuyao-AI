@@ -210,7 +210,7 @@ function sharePanel(c,success=false){
     ${btn('导出离线副本','exportCopy '+c.id,'outline')}</div>`:
     `<div class="invite"><b>直接发给学员</b><p>下载后把 HTML 文件发给学员，浏览器打开即可。</p><small>学习进度不会同步，文件发出后不能撤回。</small>
     ${btn('下载学员版','download '+c.id,local?'primary':'outline')}</div>`
-  const note=media?`<div class="media-note">${offline?'离线水印预览':'课堂媒体保护已开启'}<small>图片和视频显示动态编号。网页无法完全阻止录屏，外链原文件由来源网站控制。</small></div>`:''
+  const note=media?`<div class="media-note">${offline?'离线水印预览':demo?'演示课堂 · 水印预览':'课堂媒体保护已开启'}<small>图片和视频显示动态编号。网页无法完全阻止录屏，外链原文件由来源网站控制。</small></div>`:''
   modal(success?'课程已发布':'分享课程',`<p>${esc(c.title)} · ${c.lessons.length} 节</p>${note}${local&&!media?portable+invite:invite+portable}`)
 }
 
@@ -670,7 +670,7 @@ async function render(){
     const verify=offline?null:async grant=>{
       const result=await api('view',{cid:c.id,lid:lesson.id,version:c.version,grant})
       if(!/^[0-9a-f]{48}$/.test(result.grant))throw Error('媒体授权无效')
-      return result.grant
+      return result
     }
     stopGuard=protectMedia(app,viewerCode(c.id,user.id),verify)
     if(offline)assets().restore(app)

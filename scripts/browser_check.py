@@ -91,6 +91,27 @@ def check_shield(page, selector, online=False):
         button(page, "播放").click()
         expect(button(page, "暂停")).to_be_visible()
         button(page, "暂停").click()
+        if online:
+            def revoke(route):
+                if route.request.post_data_json.get("action") == "view":
+                    route.fulfill(status=404, json={"error": "访问已暂停"})
+                else:
+                    route.continue_()
+            page.route("**/api", revoke)
+            page.evaluate("""() => {
+              Object.defineProperty(document,'hidden',{value:true,configurable:true})
+              document.dispatchEvent(new Event('visibilitychange'))
+              delete document.hidden
+              document.dispatchEvent(new Event('visibilitychange'))
+            }""")
+            expect(page.locator(".g-cover")).to_contain_text("暂时无法验证")
+            expect(element).to_be_hidden()
+            assert not element.get_attribute("src")
+            expect(button(page, "播放")).to_be_disabled()
+            page.unroute("**/api", revoke)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(".g-locked")).to_have_count(0)
+            expect(element).to_have_js_property("videoWidth", 48)
 
 
 def check_video(page, selector):

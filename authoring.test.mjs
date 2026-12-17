@@ -243,3 +243,26 @@ test('未命名的半成品保留标题、Markdown 原文和当前节，发布�
   assert.throws(()=>saveCommand(next,'publish',()=>0),/名字/)
   assert.match(editorPage(next,null,true,true),/保存草稿/)
 })
+
+import {viewerCode} from './public/guard.mjs'
+import {hasCourseMedia} from './public/reader.mjs'
+
+test('学员页面的图片和视频使用带水印播放器，编辑器保留操作，学员文件不含备课数据',()=>{
+  const lesson={id:19,title:'看图',body:'![图例](https://example.org/chart.png)\n![视频](https://example.org/lecture.mp4)',resource:''}
+  const c={title:'说明',live:1,code:'HIDDEN-CODE',draft:{title:'HIDDEN-DRAFT'},lessons:[lesson]}
+  const preview=lessonContent(lesson)
+  assert.equal(hasCourseMedia(c),true)
+  assert.equal(hasCourseMedia({lessons:[{body:'普通文本'}]}),false)
+  assert.equal((preview.match(/data-guard /g)||[]).length,2)
+  assert.match(preview,/disablepictureinpicture disableremoteplayback/)
+  assert.match(preview,/controlslist="nodownload noremoteplayback nofullscreen"/)
+  assert.doesNotMatch(preview,/打开原视频|<video controls |data-remove-|data-film=|data-picture=|<a /)
+  assert.match(richDocument(c),/data-remove-video/)
+  const exported=learnerFile(c,{},'A10D3309')
+  assert.match(exported,/副本 A10D3309/)
+  assert.doesNotMatch(exported,/HIDDEN-|打开原视频|fuyao-v1/)
+  assert.throws(()=>parseWorkbook(exported),/水印/)
+  assert.doesNotThrow(()=>new vm.Script(exported.split('<script>')[1].split('</script>')[0]))
+  assert.notEqual(viewerCode(3,2),viewerCode(3,14))
+  assert.notEqual(viewerCode(3,2),viewerCode(4,2))
+})
