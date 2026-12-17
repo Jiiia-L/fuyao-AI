@@ -37,7 +37,7 @@ export function videoBlock(url,id,editing=false,portable=false){
   const local=/^clip:[a-f0-9]{32}$/.test(url)
   const src=local?url.slice(5):materialUrl(url)
   if(!src)return ''
-  const source=local?`data-clip="${src}"${portable?'':' src="/clips/'+src+'"'}`:`src="${escapeHTML(src)}"`
+  const source=local?`data-clip="${src}"`:`src="${escapeHTML(src)}"`
   const reference=local?'本地视频':`<a target="_blank" rel="noopener noreferrer" href="${escapeHTML(src)}">打开原视频 ↗</a>`
   const actions=editing?'<button type="button" data-remove-video>移除视频</button>':''
   return `<figure class="film" contenteditable="false" data-film="${escapeHTML(url)}"><video controls playsinline preload="metadata" data-movie="${Number(id)||0}" ${source} aria-label="课程视频"></video><figcaption>${reference}${actions}</figcaption></figure>`
@@ -132,7 +132,7 @@ article,aside,pre{white-space:pre-wrap;margin:22px 0}blockquote,aside,pre{backgr
 video{width:100%;max-height:75vh;background:#132f29;border-radius:12px}footer{display:flex;justify-content:space-between;margin-top:28px}
 input{accent-color:#126153}
 </style></head><body id="top"><template id="fuyao-v1">${embedded}</template><header><b>扶摇课堂　/　学员版</b>
-<h1>${escapeHTML(c.title)}</h1><p>本文件可独立阅读，外部资料和视频需要联网。进度只在本页有效。</p>
+<h1>${escapeHTML(c.title)}</h1><p>本文件可独立阅读，外链视频和资料需要联网。进度只在本页有效。</p>
 ${announcement(c)}<output id="count" aria-live="polite"></output></header>
 ${c.lessons.length>1?'<nav>'+nav+'</nav>':''}${sections}
 \x3cscript>

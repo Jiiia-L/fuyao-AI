@@ -30,6 +30,19 @@ def button(page, label):
     return page.get_by_role("button", name=label, exact=True)
 
 
+def check_video(page, selector):
+    video = page.locator(selector)
+    video.scroll_into_view_if_needed()
+    expect(video).to_have_js_property("videoWidth", 48)
+    # Wait for an actual decoded frame without injecting an eval-based poll.
+    video.evaluate("""async v => {
+      v.muted = true
+      await v.play()
+      await new Promise((resolve,reject) => {v.requestVideoFrameCallback(resolve);setTimeout(()=>reject(Error("no frame")),4000)})
+      v.pause()
+    }""")
+
+
 def check(page, url, folder, offline):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -117,6 +130,7 @@ def check(page, url, folder, offline):
     button(page, "关闭").click()
     button(page, "教学工作台").click()
     button(page, "创建课程").click()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.get_by_label("课程名称", exact=True).fill("用标题建课")
     button(page, "Markdown").click()
     page.get_by_label("Markdown 正文").fill("## 第一小节\n**开场** 与 *例子*\n### 小标题\n- 示例\n## 第二小节\n讲解")
@@ -143,14 +157,14 @@ def check(page, url, folder, offline):
     })
     button(page, "插入视频").last.click()
     expect(page.locator("#manuscript video")).to_have_count(1)
-    page.wait_for_function("document.querySelector('#manuscript video')?.readyState >= 1")
+    check_video(page, "#manuscript video")
     page.reload()
     expect(page.locator("#manuscript h2")).to_have_count(3)
     expect(page.locator("#manuscript strong").last).to_have_text("关键观点")
     page.locator("#live-outline .outline-entry").last.click()
     button(page, "预览").click()
     expect(page.locator(".reading h1")).to_have_text("第三小节")
-    page.wait_for_function("document.querySelector('.reading video')?.readyState >= 1")
+    check_video(page, ".reading video")
     button(page, "发布课程").click()
     expect(page.locator("dialog")).to_contain_text("课程已发布")
     with page.expect_download() as result:
@@ -161,13 +175,37 @@ def check(page, url, folder, offline):
     portable.set_default_timeout(8000)
     portable.goto(path.as_uri())
     expect(portable.locator("section")).to_have_count(3)
-    portable.wait_for_function("document.querySelector('video')?.readyState >= 1")
+    check_video(portable, "video")
     expect(portable.locator("section").last.locator("strong")).to_have_text("关键观点")
     portable.close()
     button(page, "切换到学员并进入此课").click()
     page.locator(".outline-panel .outline-entry").last.click()
-    page.wait_for_function("document.querySelector('.reading video')?.readyState >= 1")
+    check_video(page, ".reading video")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    button(page, "切换教师").click()
+    button(page, "创建课程").click()
+    page.get_by_label("课程名称", exact=True).fill("图文课程")
+    page.get_by_label("学习内容", exact=True).fill("开始")
+    button(page, "小节标题").click()
+    expect(page.locator("#manuscript h2")).to_have_text("开始")
+    page.keyboard.press("End")
+    page.keyboard.press("Enter")
+    page.keyboard.insert_text("内容")
+    button(page, "插入链接").click()
+    page.locator("[name=label]").fill("课程资料")
+    page.locator("[name=url]").fill("https://example.org/material")
+    page.locator("dialog").get_by_role("button", name="插入链接").click()
+    expect(page.locator("#manuscript a")).to_have_text("课程资料")
+    button(page, "插入视频").click()
+    page.locator("[name=url]").fill("https://example.org/video.mp4")
+    page.locator("dialog").get_by_role("button", name="插入视频").click()
+    expect(page.locator("#manuscript video")).to_have_attribute("src", "https://example.org/video.mp4")
+    button(page, "移除视频").click()
+    expect(page.locator("#manuscript video")).to_have_count(0)
+    button(page, "我的课程").click()
+    button(page, "创建课程").click()
+    expect(page.locator("dialog")).not_to_be_visible()
+    expect(page.get_by_label("课程名称", exact=True)).to_have_value("")
     assert not errors, errors
 
 

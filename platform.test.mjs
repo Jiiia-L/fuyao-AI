@@ -19,13 +19,15 @@ async function fixture(t,demo=false) {
   const url=(await once(child.stdout,'data'))[0].toString().trim().split(' ').at(-1)
   function client(){
     let cookie=''
-    return async (action,params={},status=200)=>{
+    const send=async (action,params={},status=200)=>{
       const res=await fetch(url+'/api',{method:'POST',headers:{'Content-Type':'application/json','X-Fuyao':'1',cookie},body:JSON.stringify({action,...params})})
       if(res.headers.has('set-cookie')) cookie=res.headers.get('set-cookie').split(';')[0]
       const data=await res.json()
       assert.equal(res.status,status,action+' '+data.error)
       return data
     }
+    send.movie=(id,extra={})=>fetch(url+'/clips/'+id,{headers:{cookie,...extra}})
+    return send
   }
   return {url,client,dir,env}
 }
@@ -313,4 +315,38 @@ test('整课修改：草稿隔离、冲突保护、跨教师拒绝、排序保�
   assert.equal(after.title,'新版本')
   assert.equal(after.lessons[1].id,first.id)
   assert.ok(after.lessons[1].done)
+})
+
+test('视频只能由所属教师和已加入的学员访问，草稿与暂停课程隔离，支持范围读取',async t=>{
+  const {client}=await fixture(t)
+  const a=client(),b=client(),student=client(),guest=client()
+  await a('login',{login:'mentor',password})
+  await b('login',{login:'other',password})
+  const id='1234567890abcdef'.repeat(2)
+  const plan={title:'视频课',lessons:[{id:-1,body:'前言\n![视频](clip:'+id+')\n结束'}]}
+  const request={plan,request:'video_test_001_a',mode:'draft',clips:{[id]:'data:video/webm;base64,GkXfow=='}}
+  await a('compose',{...request,clips:{[id]:'data:text/plain;base64,AAAA'}},400)
+  await a('compose',request)
+  assert.equal((await a.movie(id)).status,200)
+  assert.equal((await b.movie(id)).status,404)
+  assert.equal((await guest.movie(id)).status,401)
+  await b('compose',{...request,request:'video_other_owner_1'},403)
+  const c=(await a('load')).courses[0]
+  assert.equal(c.live,0)
+  assert.doesNotMatch(JSON.stringify(c),/base64/)
+  await a('compose',{plan,cid:c.id,version:c.version,edit:c.edit,mode:'publish',request:'video_test_002_b'})
+  await student('register',{login:'learner',name:'读者',password,code:c.code})
+  const uid=(await student('load')).user.id
+  const slice=await student.movie(id,{Range:'bytes=1-2'})
+  assert.equal(slice.status,206)
+  assert.equal(slice.headers.get('Content-Range'),'bytes 1-2/4')
+  assert.deepEqual([...new Uint8Array(await slice.arrayBuffer())],[69,223])
+  assert.equal((await student.movie(id,{Range:'bytes=9-'})).status,416)
+  const change={cid:c.id,version:c.version+1,uid}
+  await a('access',{...change,blocked:true})
+  assert.equal((await student.movie(id)).status,404)
+  await a('access',{...change,blocked:false})
+  assert.equal((await student.movie(id)).status,200)
+  await a('publish',change)
+  assert.equal((await student.movie(id)).status,404)
 })

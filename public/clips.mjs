@@ -68,11 +68,13 @@ export function localFilms(scope,offlineMode,notify){
     for(const v of root.querySelectorAll('video[data-clip]')){
       const id=v.dataset.clip
       if(!/^[a-f0-9]{32}$/.test(id))continue
-      if(offlineMode)v.removeAttribute('src')
+      if(v.hasAttribute('src'))continue
       const blob=await find(id)
       if(blob&&v.isConnected){
         if(!urls.has(scope+id))urls.set(scope+id,URL.createObjectURL(blob))
         v.src=urls.get(scope+id)
+      }else if(!blob&&!offlineMode&&v.isConnected){
+        v.src='/clips/'+id
       }else if(!blob&&offlineMode&&v.isConnected){
         v.closest('figure')?.querySelector('figcaption')?.prepend('请重新导入带视频的文件 · ')
       }

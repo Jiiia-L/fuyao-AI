@@ -183,7 +183,7 @@ function sharePanel(c,success=false){
     <div class="line"><code>${esc(c.code)}</code>${btn('复制','copy '+c.id,'outline')}</div>
     ${local?'':btn('复制邀请链接','invite '+c.id,'outline')}
     ${demo?btn('切换到学员并进入此课','try '+c.id,'outline'):''}<small>${other}</small></div>`
-  const portable=`<div class="invite"><b>直接发给学员</b><p>下载后把 HTML 文件发给学员，浏览器打开即可。仅含已发布内容，外部资料需要联网。下次可用「导入讲义」重新编辑。</p>
+  const portable=`<div class="invite"><b>直接发给学员</b><p>下载后把 HTML 文件发给学员，浏览器打开即可。已插入的本地视频会一同打包，外链资料需要联网。下次可用「导入讲义」重新编辑。</p>
     <small>学习进度不会同步，文件发出后不能撤回。</small>
     ${btn('下载学员版','download '+c.id,local?'primary':'outline')}</div>`
   modal(success?'课程已发布':'分享课程',`<p>${esc(c.title)} · ${c.lessons.length} 节</p>${local?portable+invite:invite+portable}`)

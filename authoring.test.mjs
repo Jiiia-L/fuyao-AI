@@ -130,3 +130,59 @@ test('导入旧版学员文件、草稿与浏览器暂存时仅保留学习内�
     assert.doesNotMatch(JSON.stringify(s.doc)+editorPage(s,null,true)+draftFile(s.doc),/PRIVATE-|作业|批改/)
   }
 })
+
+import {splitManuscript,richDocument,manuscript} from './public/document.mjs'
+import {clipIds,mediaBlock,videoBudget} from './public/course.mjs'
+import {richLine} from './public/reader.mjs'
+
+test('连续文档按标题实时分节，节内标题和代码示例保持原位，顺序改变仍能匹配原课节',()=>{
+  const initial=[
+    {id:5,title:'开头',body:'第一段',resource:''},
+    {id:9,title:'演示',body:'第二段',resource:''}
+  ]
+  const doc={title:'排版',lessons:initial}
+  const markdown=manuscript(doc)
+  assert.deepEqual(splitManuscript(markdown,initial).rows,initial)
+  const moved=splitManuscript('## 演示\n第二段\n## 插入\n### 小标题\n```\n## 程序注释\n```\n## 开头\n第一段',initial).rows
+  assert.deepEqual(moved.map(x=>x.id),[9,-1,5])
+  assert.match(moved[1].body,/## 程序注释/)
+  const renamed=splitManuscript('## 改名\n新正文\n## 演示\n第二段',initial,[5,,9]).rows
+  assert.equal(renamed[0].id,5)
+  assert.match(richDocument({title:'课程',lessons:renamed}),/<h2 data-section="5">改名/)
+  const intro=splitManuscript('先读这里\n## 重点\n重点信息').rows
+  assert.equal(intro[0].title,'导读')
+  assert.equal(intro[1].body,'重点信息')
+  assert.equal(splitManuscript('不用标题也能写').rows.length,1)
+})
+
+test('富文本、两段视频与链接按顺序出现在编辑页、学习页和独立文件，禁止注入 HTML',()=>{
+  const a='https://example.org/1.mp4'
+  const b='https://example.org/2.webm'
+  const course={live:1,title:'课程',lessons:[{id:4,title:'开场',body:
+    '引言 **粗体** *强调* ~~修改~~\n![视频]('+a+')\n[参考资料](https://example.org/read)\n1. 一\n2. 二\n![视频]('+b+')\n<script>oops</script>'}]}
+  for(const html of [lessonContent(course.lessons[0]),richDocument(course),learnerFile(course)]){
+    assert.match(html,/<strong>粗体<\/strong>/)
+    assert.match(html,/<em>强调<\/em>/)
+    assert.match(html,/<s>修改<\/s>/)
+    assert.match(html,/<ol><li>一<\/li><li>二<\/li><\/ol>/)
+    assert.equal(html.match(/<video /g).length,2)
+    assert.ok(html.indexOf('src="'+a)<html.indexOf('href="https://example.org/read'))
+    assert.ok(html.indexOf('src="'+b)>html.indexOf('href="https://example.org/read'))
+    assert.doesNotMatch(html,/<script>oops/)
+  }
+  assert.doesNotMatch(richLine('[a](javascript:alert(1)) <svg onload=alert(1)>'),/<a |<svg/)
+  assert.equal(mediaBlock('![视频](data:text/html,anything)'),'')
+  assert.equal(mediaBlock('![视频](http://host.local/example.mp4)'),'')
+  assert.throws(()=>videoBudget(32*1024*1024+1))
+})
+
+test('学员文件只嵌入已发布正文引用的视频，残缺的视频不可导出',()=>{
+  const id='2'.repeat(32)
+  const lessons=[{id:1,title:'视频',body:'开场\n![视频](clip:'+id+')\n结尾'}]
+  assert.deepEqual(clipIds(lessons),[id])
+  const course={live:1,title:'测试',lessons}
+  assert.throws(()=>learnerFile(course),/视频/)
+  const html=learnerFile(course,{[id]:'data:video/webm;base64,GkXfow==',other:'PRIVATE'})
+  assert.match(html,/data:video\/webm;base64,GkXfow==/)
+  assert.doesNotMatch(html,/PRIVATE|src="\/clips\//)
+})
