@@ -199,7 +199,7 @@ test('仅将可播放的视频计入本地素材，代码示例不打包，重�
 
 import {checkBudget,validImageHeader,mediaRefs,imageBlock,imageMarkup} from './public/course.mjs'
 
-test('图片图注随草稿和学员版往返，代码中的标记不会带走素材',()=>{
+test('图片图注随草稿往返，水印副本不能导回编辑器，代码中的标记不会带走素材',()=>{
   const id='d'.repeat(32),sample='a'.repeat(32)
   const text=imageMarkup('image:'+id,'示意图 ] <b> & "')
   const refs=mediaRefs([{body:[text,'```',imageMarkup('image:'+sample),'```',text].join('\n')}])
@@ -209,13 +209,17 @@ test('图片图注随草稿和学员版往返，代码中的标记不会带走�
   const course={title:'阅读一张图',notice:'',live:1,lessons:[{title:'细节',resource:'',body:'前\n'+text+'\n后\n![](https://example.org/a.jpg)',id:44}]}
   const data='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
   const html=learnerFile(course,{[id]:data,[sample]:'PRIVATE'})
-  assert.doesNotMatch(html,/PRIVATE|<button|示意图 ］ <b>/)
+  assert.doesNotMatch(html,/PRIVATE|data-remove-picture|示意图 ］ <b>|fuyao-v1/)
+  assert.match(html,/fuyao-media-v2/)
   for(const result of [html,richDocument(course),lessonContent(course.lessons[0])]){
     assert.match(result,/alt="示意图 ］ &lt;b&gt; &amp; &quot;"/)
     assert.match(result,/src="https:\/\/example.org\/a.jpg"/)
     assert.equal(result.match(/<img /g).length,2)
   }
-  assert.equal(parseWorkbook(html).lessons[0].body,course.lessons[0].body)
+  assert.throws(()=>parseWorkbook(html),/水印/)
+  const s=beginEditing()
+  appendHandout(s,draftFile(course,{[id]:data}),'备课.json')
+  assert.equal(s.doc.lessons[0].body,course.lessons[0].body)
   assert.throws(()=>learnerFile(course,{[id]:'data:video/mp4;base64,AAAA'}),/图片/)
   assert.ok(validImageHeader(Buffer.from(data.split(',')[1],'base64'),'image/png'))
   assert.ok(!validImageHeader(Buffer.from('<svg></svg>'),'image/png'))

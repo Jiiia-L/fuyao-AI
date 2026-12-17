@@ -27,6 +27,8 @@ async function fixture(t,demo=false) {
       return data
     }
     send.movie=(id,extra={})=>fetch(url+'/clips/'+id,{headers:{cookie,...extra}})
+    send.view=(grant,id,kind='video',extra={})=>fetch(url+'/view/'+grant+'/'+id,{headers:{
+      cookie,'Sec-Fetch-Dest':kind,'Sec-Fetch-Site':'same-origin',...extra}})
     return send
   }
   return {url,client,dir,env}
@@ -90,7 +92,7 @@ test('演示库：用真实接口数据执行前端渲染和操作',async t=>{
       return {ok:true,json:()=>request(action,data)}
     }
   })
-  const modules=await Promise.all(['course.mjs','reader.mjs','document.mjs','editor.mjs','clips.mjs','writer.mjs','app.js'].map(async name=>{
+  const modules=await Promise.all(['course.mjs','guard.mjs','reader.mjs','document.mjs','editor.mjs','clips.mjs','writer.mjs','app.js'].map(async name=>{
     const source=await fetch(url+'/'+name)
     assert.equal(source.status,200)
     return (await source.text()).replaceAll('export function','function').replace(/^import .*$/gm,'')
@@ -336,19 +338,41 @@ test('视频只能由所属教师和已加入的学员访问，草稿与暂停�
   assert.doesNotMatch(JSON.stringify(c),/base64/)
   await a('compose',{plan,cid:c.id,version:c.version,edit:c.edit,mode:'publish',request:'video_test_002_b'})
   await student('register',{login:'learner',name:'读者',password,code:c.code})
-  const uid=(await student('load')).user.id
-  const slice=await student.movie(id,{Range:'bytes=1-2'})
+  const dashboard=await student('load')
+  const uid=dashboard.user.id
+  const {version,lessons}=dashboard.courses[0]
+  const requestView={cid:c.id,lid:lessons[0].id,version}
+  assert.equal((await student.movie(id)).status,404)
+  await student('view',{...requestView,version:version+1},404)
+  await student('view',{...requestView,lid:lessons[0].id+1},404)
+  const {grant,expiresIn}=await student('view',requestView)
+  assert.match(grant,/^[0-9a-f]{48}$/)
+  assert.equal(expiresIn,120000)
+  assert.equal((await student('view',{...requestView,grant})).grant,grant)
+  assert.equal((await student.view(grant,id,'document')).status,404)
+  assert.equal((await student.view(grant,id,'empty')).status,404)
+  assert.equal((await student.view(grant,id,'image')).status,404)
+  assert.equal((await student.view(grant,id,'video',{'Sec-Fetch-Site':'cross-site'})).status,404)
+  assert.equal((await guest.view(grant,id)).status,401)
+  const second=client()
+  await second('login',{login:'learner',password})
+  assert.equal((await second.view(grant,id)).status,404)
+  const slice=await student.view(grant,id,'video',{Range:'bytes=1-2'})
   assert.equal(slice.status,206)
+  assert.match(slice.headers.get('cache-control'),/no-store/)
+  assert.equal(slice.headers.get('content-disposition'),'inline')
   assert.equal(slice.headers.get('Content-Range'),'bytes 1-2/4')
   assert.deepEqual([...new Uint8Array(await slice.arrayBuffer())],[69,223])
-  assert.equal((await student.movie(id,{Range:'bytes=9-'})).status,416)
+  assert.equal((await student.view(grant,id,'video',{Range:'bytes=9-'})).status,416)
   const change={cid:c.id,version:c.version+1,uid}
   await a('access',{...change,blocked:true})
-  assert.equal((await student.movie(id)).status,404)
+  assert.equal((await student.view(grant,id)).status,404)
+  await student('view',{...requestView,grant},404)
   await a('access',{...change,blocked:false})
-  assert.equal((await student.movie(id)).status,200)
+  const renewed=await student('view',requestView)
+  assert.equal((await student.view(renewed.grant,id)).status,200)
   await a('publish',change)
-  assert.equal((await student.movie(id)).status,404)
+  assert.equal((await student.view(renewed.grant,id)).status,404)
 })
 
 test('图片草稿跨登录保存，仅在发布后向同课学员提供，更新和撤销不破坏原课',async t=>{
@@ -380,18 +404,21 @@ test('图片草稿跨登录保存，仅在发布后向同课学员提供，更�
   const draftRef={cid:saved.id,version:saved.version,edit:saved.edit}
   await teacher('compose',{mode:'publish',request:'publish_picture_01',plan:{...saved.draft,title:'插图课'},...draftRef})
   await student('register',{login:'ying',name:'小应',password,code:saved.code})
-  const file=await student.movie(id)
+  const visible=(await student('load')).courses[0]
+  const {grant}=await student('view',{cid:saved.id,lid:visible.lessons[0].id,version:visible.version})
+  assert.equal((await student.movie(id)).status,404)
+  const file=await student.view(grant,id,'image')
   assert.equal(file.headers.get('Content-Type'),'image/png')
   assert.equal(Buffer.from(await file.arrayBuffer()).toString('base64'),image.split(',')[1])
   const c=(await teacher('load')).courses[0]
   const next={cid:c.id,version:c.version,edit:c.edit,mode:'draft',request:'picture_revision_01',
     plan:{title:'插图课',lessons:[{id:c.lessons[0].id,body:'更新后不带图片'}]}}
   const saved2=await teacher('compose',next)
-  assert.equal((await student.movie(id)).status,200)
+  assert.equal((await student.view(grant,id,'image')).status,200)
   assert.equal((await student('load')).courses[0].lessons[0].body,body)
   await teacher('deleteDraft',{...draftRef,version:saved2.version,edit:saved2.edit},409)
   await teacher('compose',{...next,mode:'publish',edit:saved2.edit,request:'picture_revision_02'})
-  assert.equal((await student.movie(id)).status,404)
+  assert.equal((await student.view(grant,id,'image')).status,404)
 })
 
 test('删除草稿只可操作自己未发布的指定版本',async t=>{
@@ -433,7 +460,7 @@ test('慢速保存期间可以续写，首个保存回执丢失后重试不重�
       return {ok:true,json:()=>result}
     }
   })
-  const modules=await Promise.all(['course.mjs','reader.mjs','document.mjs','editor.mjs','clips.mjs','writer.mjs','app.js'].map(async name=>
+  const modules=await Promise.all(['course.mjs','guard.mjs','reader.mjs','document.mjs','editor.mjs','clips.mjs','writer.mjs','app.js'].map(async name=>
     (await (await fetch(url+'/'+name)).text()).replaceAll('export function','function').replace(/^import .*$/gm,'')))
   const run=code=>vm.runInContext(code,ctx)
   await run(modules.join('\n'))

@@ -1,5 +1,5 @@
 import {materialUrl,mediaBlock,imageBlock,imageMarkup} from './course.mjs'
-import {escapeHTML,proseBlocks,isVideo} from './reader.mjs'
+import {escapeHTML,proseBlocks,isVideo,isImage} from './reader.mjs'
 
 function includeHeading(doc,row,i){
   if(!i&&doc.lessons.length===1&&(!row.title||row.title===doc.title))return false
@@ -9,6 +9,7 @@ function bodyWithMedia(row){
   if(!row.resource)return row.body
   const url=materialUrl(row.resource)
   if(!url)return [row.body,row.resource].filter(Boolean).join('\n')
+  if(isImage(url))return [row.body,imageMarkup(url)].filter(Boolean).join('\n')
   return isVideo(url)?['![视频]('+url+')',row.body].filter(Boolean).join('\n'):
     [row.body,'[查看资料]('+url.replaceAll(')','%29')+')'].filter(Boolean).join('\n')
 }

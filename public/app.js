@@ -1,7 +1,8 @@
+import {protectMedia,viewerCode} from './guard.mjs'
 import {attachWriter} from './writer.mjs'
 import {localMedia,releaseClips} from './clips.mjs'
 import {coursePlan,preparePlan,materialUrl} from './course.mjs'
-import {lessonContent,announcement,isVideo,learnerFile,escapeHTML} from './reader.mjs'
+import {lessonContent,announcement,isVideo,learnerFile,hasCourseMedia,escapeHTML} from './reader.mjs'
 import {beginEditing,editorPage,saveLabel,editorSnapshot,editorUpdate,editStructure,saveCommand,appendHandout,cloneDocument,draftFile} from './editor.mjs'
 const offline=false
 const app=document.querySelector('#app'), dialog=document.querySelector('dialog'), toast=document.querySelector('#toast')
@@ -156,8 +157,8 @@ function roster(c){
   })
 }
 function exportSheet(c){
-  const rows=[['姓名','账号','访问','学习状态','已学课节','总课节',...c.lessons.map(l=>l.title)]]
-  for(const s of roster(c))rows.push([s.name,s.login,s.blocked?'暂停':'正常',s.progress,s.done,c.lessons.length,...c.lessons.map(l=>s.seen(l)?'已学':'未学')])
+  const rows=[['姓名','账号','水印编号','访问','学习状态','已学课节','总课节',...c.lessons.map(l=>l.title)]]
+  for(const s of roster(c))rows.push([s.name,s.login,viewerCode(c.id,s.id),s.blocked?'暂停':'正常',s.progress,s.done,c.lessons.length,...c.lessons.map(l=>s.seen(l)?'已学':'未学')])
   return '\ufeff'+rows.map(row=>row.map(v=>{
     const text=String(v).replace(/[\r\n\t]/g,' ')
     return '"'+(/^[\s\u0000-\u001f]*[=+@-]/.test(text)?"'":'')+text.replaceAll('"','""')+'"'
@@ -168,7 +169,7 @@ function people(c){
   const finished=students.filter(s=>s.done===c.lessons.length&&s.done>0).length
   const rows=students.map(s=>`<div class="person">
     <div class="between"><b>${esc(s.name)} · ${esc(s.login)}</b>${badge(s.blocked?'访问已暂停':s.progress)}</div>
-    <small>已学 ${s.done} / ${c.lessons.length} 节</small>
+    <small>水印编号 ${viewerCode(c.id,s.id)} · 已学 ${s.done} / ${c.lessons.length} 节</small>
     <progress value="${s.done}" max="${c.lessons.length}" aria-label="${esc(s.name)}的学习进度"></progress>
     <div class="row">${btn('查看明细','student '+c.id+' '+s.id)}${btn(s.blocked?'恢复访问':'暂停访问','access '+c.id+' '+s.id)}</div></div>`).join('')
   return `<div class="roster">${heading('学员进度 · '+finished+' / '+students.length+' 人已结课',students.length?btn('导出 CSV','csv '+c.id,'outline'):'')}
@@ -198,15 +199,19 @@ function manage(c){
 function sharePanel(c,success=false){
   if(!c?.live)throw Error('课程尚未发布')
   const local=offline||['localhost','127.0.0.1','[::1]'].includes(location.hostname)
-  const other=local?'只适用于同一课堂，在其他电脑上请使用学员版。':'学员可用邀请码加入，学习进度会同步。'
+  const media=hasCourseMedia(c)
+  const other=offline?'离线模式仅供本机体验。需要按学员控制访问时，请使用独立课堂。':demo?'演示账号可切换身份。正式授课请使用独立课堂。':local?'当前服务仅供本机访问。其他设备需连接同一课堂。':'学员登录后凭邀请码加入，教师可暂停其访问。'
   const invite=`<div class="invite"><b>${offline?'在本页模拟入课':'课堂邀请码'}</b>
     <div class="line"><code>${esc(c.code)}</code>${btn('复制','copy '+c.id,'outline')}</div>
     ${local?'':btn('复制邀请链接','invite '+c.id,'outline')}
     ${demo?btn('切换到学员并进入此课','try '+c.id,'outline'):''}<small>${other}</small></div>`
-  const portable=`<div class="invite"><b>直接发给学员</b><p>下载后把 HTML 文件发给学员，浏览器打开即可。本地图片和视频会一同打包，外链资料需要联网。下次可用「导入讲义」重新编辑。</p>
-    <small>学习进度不会同步，文件发出后不能撤回。</small>
+  const portable=media?`<div class="invite"><b>离线水印副本</b>
+    <small>文件会包含可提取的素材，不能撤回或同步学习进度。需要控制访问时请使用独立课堂，不要分发文件。</small>
+    ${btn('导出离线副本','exportCopy '+c.id,'outline')}</div>`:
+    `<div class="invite"><b>直接发给学员</b><p>下载后把 HTML 文件发给学员，浏览器打开即可。</p><small>学习进度不会同步，文件发出后不能撤回。</small>
     ${btn('下载学员版','download '+c.id,local?'primary':'outline')}</div>`
-  modal(success?'课程已发布':'分享课程',`<p>${esc(c.title)} · ${c.lessons.length} 节</p>${local?portable+invite:invite+portable}`)
+  const note=media?`<div class="media-note">${offline?'离线水印预览':'课堂媒体保护已开启'}<small>图片和视频显示动态编号。网页无法完全阻止录屏，外链原文件由来源网站控制。</small></div>`:''
+  modal(success?'课程已发布':'分享课程',`<p>${esc(c.title)} · ${c.lessons.length} 节</p>${note}${local&&!media?portable+invite:invite+portable}`)
 }
 
 const draftStore=()=>offline?tabDrafts:localStorage
@@ -221,11 +226,13 @@ function study(c,l){
   const caption=courseFinished(c)?'已结课':'已学 '+count(c)+' / '+c.lessons.length+' 节'
   const directory=multi?`<aside class="outline-panel"><h2>${esc(c.title)}</h2><p>${caption}</p>
     ${c.lessons.map((x,i)=>btn(`<span>${x.done?icon('check'):String(i+1).padStart(2,'0')}</span><span>${esc(x.title)}</span>`,openLesson(c,x),x===l?'selected outline-entry':'outline-entry')).join('')}</aside>`:''
+  const content=lessonContent(l)
+  const mark=content.includes('data-guard class="guard ')?`<small class="viewer-note">个人学习 · 水印编号 ${viewerCode(c.id,user.id)} · 请勿录屏或转发</small>`:''
   const proceed=following?'下一节 '+icon('arrow'):'返回学习中心'
   return `<div class="reader-layout ${multi?'':'solo'}">${directory}
     <section class="reading"><small>${multi?'第 '+(index+1)+' 节 · '+(l.done?'已学完':'学习中'):esc(c.name)+' · '+caption}</small>
     <h1>${esc(multi?l.title:c.title)}</h1>${!multi&&l.title!==c.title?'<h2>'+esc(l.title)+'</h2>':''}
-    ${announcement(c)}${lessonContent(l)}
+    ${announcement(c)}${mark}${content}
     <div class="line advance">${index?btn('上一节',openLesson(c,c.lessons[index-1])):'<span></span>'}
     ${!l.done?btn(following?'学完，下一节 →':'标记为已学完','done '+c.id+' '+l.id,'primary'):btn(proceed,following?openLesson(c,following):'go home','outline')}</div>
     </section></div>`
@@ -467,7 +474,7 @@ function promptInsert(kind,selection){
   if(kind==='video'){
     return modal('插入视频',`<form data-action="studio film">
       <label class="clip-pick">选择本地视频<input name="movie" type="file" accept="video/mp4,video/webm,.m4v"></label>
-      <small>支持 MP4、WebM，每门课本地视频合计最多 32 MB。会随学员版下载。</small>
+      <small>支持 MP4、WebM，每门课本地视频合计最多 32 MB。离线副本将包含本地视频。</small>
       <label>或粘贴视频直链<input type="url" name="url" maxlength="6000" value="${esc(url)}" placeholder="https://…/video.mp4"></label>
       <small>请填写可直接播放的 HTTPS 地址。视频平台的分享页可用「插入链接」。</small>
       ${submit('插入视频')}</form>`)
@@ -537,7 +544,7 @@ async function studioAction(op,at,fields){
      </div>`)
   }
   if(op==='import'){
-    if(!fields)return modal('导入讲义',`<p>支持 TXT、Markdown、本平台的草稿 JSON 和学员版 HTML。用二级标题、第一讲和第二讲等标题，或单独一行 --- 分节。</p>
+    if(!fields)return modal('导入讲义',`<p>支持 TXT、Markdown、教师草稿 JSON 和旧版或纯文字学员 HTML。用二级标题、第一讲和第二讲等标题，或单独一行 --- 分节。</p>
       <label class="file-pick">选择讲义<input type="file" id="handout" accept=".txt,.md,.markdown,.html,.htm,.json"></label>
       <form data-action="studio import"><textarea name="text" rows="8" required aria-label="讲义正文" placeholder="# 课程名&#10;## 第一节&#10;课程内容&#10;## 第二节&#10;课程内容"></textarea>
       <input name="filename" type="hidden">
@@ -628,7 +635,10 @@ function downloadFile(name,content,type){
 function safeFilename(title) {
   return Array.from(title.replace(/[\\/:*?"<>|\x00-\x1f]/g,'-')).slice(0,45).join('')
 }
+let stopGuard=()=>{},stopDialogGuard=()=>{}
 async function render(){
+  stopGuard()
+  stopGuard=()=>{}
   ++navigation
   writer=null
   if(!user){studio=null;app.innerHTML=auth();return}
@@ -639,14 +649,15 @@ async function render(){
     app.innerHTML='<main id="editor">'+showEditor(c)+'</main>'
     writer=attachWriter(studio,{changed,prompt:promptInsert,files:insertFiles,media:root=>assets().restore(root)})
     assets().restore(app)
+    if(studio.preview)stopGuard=protectMedia(app,'教师预览')
     paintSave()
     if(writer&&!studio.doc.title&&!studio.doc.lessons[0].body)document.querySelector('.title-name')?.focus?.()
     return
   }
   studio=null
-  let content
+  let content,lesson
   if(page==='course'&&c){
-    const lesson=c.lessons.find(x=>x.id===Number(lid))||next(c)
+    lesson=c.lessons.find(x=>x.id===Number(lid))||next(c)
     content=btn(icon('back')+' 我的课程','go home','return')+(teacher?manage(c):study(c,lesson))
   }else content=home()
   const identity=demo&&[1,2].includes(user.id)?
@@ -655,7 +666,15 @@ async function render(){
     ${btn(teacher?'教学工作台':'学习中心','go home','active')}</div>
     <div class="row account">${identity}<span class="avatar">${esc([...user.name][0])}</span><span class="name">${esc(user.name)}</span>${offline?'':btn('退出','logout')}</div>
     </nav></header><main>${content}</main>`
-  assets().restore(app)
+  if(lesson&&!teacher){
+    const verify=offline?null:async grant=>{
+      const result=await api('view',{cid:c.id,lid:lesson.id,version:c.version,grant})
+      if(!/^[0-9a-f]{48}$/.test(result.grant))throw Error('媒体授权无效')
+      return result.grant
+    }
+    stopGuard=protectMedia(app,viewerCode(c.id,user.id),verify)
+    if(offline)assets().restore(app)
+  }else assets().restore(app)
   if(page==='join'&&invitation()){
     if(teacher)flash('请用学员账号加入课程')
     else if(!dialog.open)modal('加入课程',form('join',input('课程邀请码','code',20,invitation()),'加入课程'))
@@ -663,9 +682,11 @@ async function render(){
 }
 
 function modal(title,html){
+  stopDialogGuard()
   dialog.innerHTML=heading(title,btn('关闭','close'))+html+'<output role="alert"></output>'
   if(!dialog.open)dialog.showModal()
   if(user)assets().restore(dialog)
+  stopDialogGuard=protectMedia(dialog,'教师预览')
   dialog.scrollTop=0
 }
 function setPage(route,replace=false){
@@ -715,9 +736,22 @@ async function execute(command,fields) {
   }
   if(action==='new')return go(newPage())
   if(action==='share')return sharePanel(c)
+  if(action==='exportCopy'){
+    if(!user.teacher||!c?.live)throw Error('不能导出这门课程')
+    const copy=keyForWrite().slice(0,8).toUpperCase()
+    return modal('导出离线水印副本',`<p>这份文件可被复制，素材可被提取。离线水印用于识别副本，不能阻止保存或录屏。</p>
+      <div class="media-note">副本编号 ${copy}<small>编号会出现在水印和文件名里。建议每位学员单独导出并记录对应编号。</small></div>
+      <small>此副本不能用来重新编辑。教师请在编辑页的「更多」中下载草稿备份。</small>
+      <div class="row">${btn('返回分享','share '+cid,'outline')}${btn('确认导出副本','download '+cid+' '+copy,'primary')}</div>`)
+  }
   if(action==='download'){
-    downloadFile(safeFilename(c.title)+'-学员版.html',learnerFile(c,await assets().gather(c.lessons)),'text/html;charset=utf-8')
-    return flash('已生成学员版，请将下载的文件发给学员')
+    if(!user.teacher||!c?.live)throw Error('不能导出这门课程')
+    const media=hasCourseMedia(c)
+    if(media&&!/^[A-F0-9]{8}$/.test(b||''))return execute('exportCopy '+cid)
+    const filename=safeFilename(c.title)+(media?'-副本-'+b:'-学员版')+'.html'
+    downloadFile(filename,learnerFile(c,await assets().gather(c.lessons),b),'text/html;charset=utf-8')
+    if(media)sharePanel(c)
+    return flash(media?'已导出水印副本 '+b:'已生成学员版，请将下载的文件发给学员')
   }
   if(action==='inspect')return modal(esc(l.title),lessonContent(l))
   if(action==='settings')return modal('管理课程',`<div class="stack">
@@ -836,6 +870,8 @@ document.addEventListener('input',e=>{
   if(e.target.dataset?.write&&studio)return typeInEditor(e.target.dataset.write,e.target.value)
 })
 dialog.addEventListener?.('close',()=>{
+  if(dialog.open)return
+  stopDialogGuard()
   for(const v of dialog.querySelectorAll('video')) v.pause()
 })
 document.addEventListener('keydown',e=>{

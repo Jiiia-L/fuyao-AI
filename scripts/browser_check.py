@@ -32,6 +32,67 @@ def button(page, label):
     return page.get_by_role("button", name=label, exact=True)
 
 
+def export_copy(page, path):
+    expect(button(page, "下载学员版")).to_have_count(0)
+    button(page, "导出离线副本").click()
+    expect(page.locator("dialog")).to_contain_text("素材可被提取")
+    with page.expect_download() as result:
+        button(page, "确认导出副本").click()
+    result.value.save_as(path)
+    raw = path.read_text(encoding="utf-8")
+    code = result.value.suggested_filename.split("-")[-1].split(".")[0]
+    assert len(code) == 8 and code in raw and "fuyao-v1" not in raw
+    assert "打开原视频" not in raw and 'src="/clips/' not in raw
+
+
+def check_shield(page, selector, online=False):
+    element = page.locator(selector)
+    expect(element).to_have_js_property("draggable", False)
+    assert element.evaluate("""async el => {
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
+      const frame = el.closest('[data-guard]')
+      const mark = frame.querySelector('canvas')
+      const ctx = mark.getContext('2d')
+      const blocked = name => !el.dispatchEvent(new MouseEvent(name,{bubbles:true,cancelable:true}))
+      return blocked('contextmenu') && blocked('dragstart') &&
+             mark.offsetWidth > 0 && mark.offsetHeight > 0 &&
+             ctx.getImageData(0,0,mark.width,mark.height).data.some(x=>x!==0)
+    }""")
+    if online:
+        assert element.get_attribute("src").startswith("/view/")
+        expect(page.locator(".viewer-note")).to_contain_text("FY-")
+    if selector.endswith("video"):
+        assert element.evaluate("""v => !v.controls && v.hasAttribute('disablepictureinpicture') &&
+              v.controlsList.contains('nodownload') && v.hasAttribute('disableremoteplayback')""")
+        button(page, "全屏").click()
+        expect(button(page, "退出全屏")).to_be_visible()
+        assert element.evaluate("""v => {
+          const frame=v.closest('[data-guard]')
+          return (!!frame.querySelector('canvas')) && (frame===document.fullscreenElement||frame.classList.contains('g-wide'))
+        }""")
+        button(page, "退出全屏").click()
+        expect(button(page, "全屏")).to_be_visible()
+        page.locator(".g-tools select").select_option("1.5")
+        expect(element).to_have_js_property("playbackRate", 1.5)
+        page.locator(".g-tools select").select_option("1")
+        assert element.evaluate("""async v => {
+          v.muted=true
+          v.loop=true
+          await v.play()
+          Object.defineProperty(document,'hidden',{value:true,configurable:true})
+          document.dispatchEvent(new Event('visibilitychange'))
+          const protectedNow=v.paused && v.closest('[data-guard]').classList.contains('g-away')
+          delete document.hidden
+          document.dispatchEvent(new Event('visibilitychange'))
+          v.loop=false
+          return protectedNow && v.paused
+        }""")
+        expect(page.locator(".g-locked")).to_have_count(0)
+        button(page, "播放").click()
+        expect(button(page, "暂停")).to_be_visible()
+        button(page, "暂停").click()
+
+
 def check_video(page, selector):
     video = page.locator(selector)
     video.scroll_into_view_if_needed()
@@ -154,18 +215,18 @@ def check_drafts(context, url, folder, offline):
     check_picture(page, ".reading img", "图一 · 结构")
     button(page, "发布课程").click()
     expect(page.locator("dialog")).to_contain_text("课程已发布")
-    with page.expect_download() as result:
-        button(page, "下载学员版").click()
     book = folder / "picture-lesson.html"
-    result.value.save_as(book)
+    export_copy(page, book)
     reader = context.new_page()
     reader.goto(book.as_uri())
     check_picture(reader, "article img", "图一 · 结构")
+    check_shield(reader, "article img")
     expect(reader.locator("article figcaption")).to_contain_text("图一 · 结构")
     expect(reader.locator("button")).to_have_count(0)
     reader.close()
     button(page, "切换到学员并进入此课").click()
     check_picture(page, ".reading img", "图一 · 结构")
+    check_shield(page, ".reading img", not offline)
     button(page, "切换教师").click()
     expect(page.locator(".draft-row").filter(has_text=name)).to_have_count(0)
     page.locator(".course-row").filter(has_text=name).get_by_role("button", name="编辑", exact=True).click()
@@ -179,6 +240,7 @@ def check_drafts(context, url, folder, offline):
     expect(page.locator(".draft-row")).to_have_count(0)
     page.locator(".course-row .item").filter(has_text=name).click()
     check_picture(page, ".reading img", "图一 · 结构")
+    check_shield(page, ".reading img", not offline)
     button(page, "切换教师").click()
     button(page, "创建课程").click()
     button(page, "导入讲义").click()
@@ -325,20 +387,20 @@ def check(page, url, folder, offline):
     check_video(page, ".reading video")
     button(page, "发布课程").click()
     expect(page.locator("dialog")).to_contain_text("课程已发布")
-    with page.expect_download() as result:
-        button(page, "下载学员版").click()
     path = folder / "video-reader.html"
-    result.value.save_as(path)
+    export_copy(page, path)
     portable = page.context.new_page()
     portable.set_default_timeout(8000)
     portable.goto(path.as_uri())
     expect(portable.locator("section")).to_have_count(3)
     check_video(portable, "video")
+    check_shield(portable, "video")
     expect(portable.locator("section").last.locator("strong")).to_have_text("关键观点")
     portable.close()
     button(page, "切换到学员并进入此课").click()
     page.locator(".outline-panel .outline-entry").last.click()
     check_video(page, ".reading video")
+    check_shield(page, ".reading video", not offline)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     button(page, "切换教师").click()
     button(page, "创建课程").click()
@@ -364,17 +426,14 @@ def check(page, url, folder, offline):
     button(page, "创建课程").click()
     expect(page.locator("dialog")).not_to_be_visible()
     expect(page.get_by_label("课程名称", exact=True)).to_have_value("")
-    # Re-import the actual portable learner file into a separate blank draft.
+    # A watermarked media copy is not a source document for the editor.
     button(page, "导入讲义").click()
     page.locator("#handout").set_input_files(path)
     expect(page.locator('[name="filename"]')).to_have_value("video-reader.html")
     button(page, "导入课程").click()
-    expect(page.get_by_label("课程名称", exact=True)).to_have_value("用标题建课")
-    expect(page.locator("#manuscript h2")).to_have_count(3)
-    expect(page.locator("#manuscript strong").last).to_have_text("关键观点")
-    check_video(page, "#manuscript video")
-    page.reload()
-    check_video(page, "#manuscript video")
+    expect(page.locator("dialog")).to_contain_text("仅供阅读")
+    expect(page.locator("#manuscript video")).to_have_count(0)
+    button(page, "关闭").click()
     assert not errors, errors
 
 

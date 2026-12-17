@@ -1,17 +1,36 @@
+import {randomBytes} from 'node:crypto'
 import {mediaRefs,validVideoHeader,validImageHeader,checkBudget,dataType} from './public/course.mjs'
 
 function requireMedia(ok,message='素材格式无效',status=400){
   if(!ok)throw Object.assign(Error(message),{status})
 }
-export function mediaLibrary(db){
+export function mediaLibrary(db,now=Date.now){
   db.exec(`CREATE TABLE IF NOT EXISTS clips(
     id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users,
     mime TEXT NOT NULL, data BLOB NOT NULL)`)
   const meta=db.prepare('SELECT owner,length(data) AS size,mime FROM clips WHERE id=?')
   const insert=db.prepare('INSERT INTO clips(id,owner,mime,data) VALUES(?,?,?,?)')
-  const candidates=db.prepare(`SELECT l.body FROM lessons l JOIN courses c ON c.id=l.cid
-    JOIN members m ON m.cid=c.id
-    WHERE c.live=1 AND m.blocked=0 AND m.uid=? AND c.owner=? AND instr(l.body,?)>0`)
+  const approved=db.prepare(`SELECT c.owner,l.body FROM lessons l JOIN courses c ON c.id=l.cid
+    JOIN members m ON m.cid=c.id WHERE c.live=1 AND m.blocked=0 AND m.uid=?
+    AND c.id=? AND l.id=? AND c.version=?`)
+  // View grants are opaque and scoped to a login, course revision and lesson.
+  // A grant does not replace the live membership check on every media request.
+  const grants=new Map()
+  const lifetime=120_000
+  function authorize(user,session,{cid,lid,version,grant}){
+    requireMedia(!user.teacher&&[cid,lid,version].every(n=>Number.isSafeInteger(n)&&n>0),'无效的查看请求')
+    const row=approved.get(user.id,cid,lid,version)
+    requireMedia(row,'课程已更新或暂停访问，请重新打开课程',404)
+    const time=now()
+    for(const [key,record] of grants)if(record.expires<=time)grants.delete(key)
+    const old=grants.get(grant)
+    const valid=old&&old.session===session&&old.uid===user.id&&old.cid===cid&&old.lid===lid&&old.version===version
+    if(!valid)grant=randomBytes(24).toString('hex')
+    grants.delete(grant)
+    if(grants.size>=4096)grants.delete(grants.keys().next().value)
+    grants.set(grant,{session,uid:user.id,cid,lid,version,expires:time+lifetime})
+    return {grant,expiresIn:lifetime}
+  }
   function save(owner,lessons,files={}){
     const totals={image:0,video:0}
     let refs
@@ -40,19 +59,27 @@ export function mediaLibrary(db){
     }
   }
 
-  function allowed(user,file,id){
-    if(!file)return false
-    if(user.teacher)return file.owner===user.id
-    const kind=file.mime.startsWith('image/')?'image':'video'
-    const needle=(kind==='image'?'image:':'clip:')+id
-    for(const row of candidates.iterate(user.id,file.owner,needle)){
-      try{if(mediaRefs([row]).get(id)===kind)return true}catch{}
-    }
-    return false
-  }
-  function serve(req,res,user,id){
+  function serve(req,res,user,id,grant){
     const file=meta.get(id)
-    requireMedia(allowed(user,file,id),'素材不可用',404)
+    const deny=()=>requireMedia(false,'素材不可用',404)
+    if(!file)deny()
+    if(!grant){
+      // Only the author can read originals (editing and private backups).
+      if(!user.teacher||file.owner!==user.id)deny()
+    }else{
+      const ticket=grants.get(grant)
+      if(!ticket||user.teacher||ticket.expires<=now()||ticket.uid!==user.id||ticket.session!==user.session)deny()
+      const kind=file.mime.startsWith('image/')?'image':'video'
+      // Deny address-bar, frame, save-link, cross-origin and script fetches.
+      const site=req.headers['sec-fetch-site']
+      if(req.headers['sec-fetch-dest']!==kind||site!=='same-origin'||req.headers['sec-fetch-mode']==='navigate')deny()
+      const row=approved.get(user.id,ticket.cid,ticket.lid,ticket.version)
+      if(!row||row.owner!==file.owner||mediaRefs([row]).get(id)!==kind)deny()
+    }
+    res.setHeader('Cache-Control','private, no-store, max-age=0')
+    res.setHeader('Content-Disposition','inline')
+    res.setHeader('X-Robots-Tag','noindex, noarchive, noimageindex')
+    res.setHeader('Vary','Cookie, Sec-Fetch-Dest, Sec-Fetch-Site')
     let first=0,last=file.size-1
     const range=req.headers.range
     if(range){
@@ -75,5 +102,5 @@ export function mediaLibrary(db){
     if(req.method==='HEAD')return res.end()
     res.end(db.prepare('SELECT substr(data,?,?) part FROM clips WHERE id=?').get(first+1,last-first+1,id).part)
   }
-  return {save,serve}
+  return {save,serve,authorize}
 }

@@ -1,5 +1,6 @@
 import {readFileSync,writeFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
+import {guardCSS} from '../public/guard.mjs'
 import {seed} from '../seed.mjs'
 import {migrate} from '../migrate.mjs'
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
@@ -18,7 +19,7 @@ for(const c of sample.courses) {
 }
 db.close()
 const moduleSource=file=>read(file).replace(/^import .*$/gm,'').replaceAll('export function','function')
-const modules=['course','reader','document','editor','clips','writer'].map(name=>moduleSource('public/'+name+'.mjs'))
+const modules=['course','reader','document','editor','clips','writer','guard'].map(name=>moduleSource('public/'+name+'.mjs'))
 // Standalone files only use browser storage and embedded clips.
 modules[4]=modules[4].replace(/      if\(!blob&&!offlineMode\)\{[\s\S]*?\n      \}/,'')
 let js=moduleSource('public/app.js').replace('const offline=false','const offline=true')
@@ -31,5 +32,5 @@ js=js.replace('扶摇课堂</strong>','扶摇课堂 · 离线</strong>').replace
 if(/<\/script/i.test(js))throw Error('embedded script terminator')
 const image=Buffer.from(read('public/mountains.svg')).toString('base64')
 const css=read('public/style.css').replaceAll('/mountains.svg','data:image/svg+xml;base64,'+image)
-const html=read('public/index.html').replace('<link rel="stylesheet" href="/style.css">',()=>'<style>'+css+'</style>').replace('<script type="module" src="/app.js"></script>','').replace('</body>',()=>'<script>'+js+'</script></body>')
+const html=read('public/index.html').replace('<link rel="stylesheet" href="/guard.css">',()=>'<style>'+guardCSS()+'</style>').replace('<link rel="stylesheet" href="/style.css">',()=>'<style>'+css+'</style>').replace('<script type="module" src="/app.js"></script>','').replace('</body>',()=>'<script>'+js+'</script></body>')
 writeFileSync(new URL('../Offline.html',import.meta.url),html)

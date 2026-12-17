@@ -1,3 +1,4 @@
+import {guardCSS,guardedFrame,protectMedia} from './guard.mjs'
 import { materialUrl, mediaRefs, mediaBlock, imageBlock, dataType } from './course.mjs'
 
 export function escapeHTML(value) {
@@ -41,13 +42,19 @@ export function pictureBlock({url,alt},editing=false){
   const source=local?`data-clip="${url.slice(6)}"`:materialUrl(url)?`src="${escapeHTML(materialUrl(url))}"`:''
   if(!source)return ''
   const actions=editing?`<span class="picture-actions"><button type="button" data-caption>${alt?'修改图注':'添加图注'}</button><button type="button" data-remove-picture>移除图片</button></span>`:''
-  return `<figure class="picture" contenteditable="false" data-picture="${escapeHTML(url)}" data-alt="${escapeHTML(alt)}"><img ${source} alt="${escapeHTML(alt||'课程插图')}" referrerpolicy="no-referrer" draggable="false">${alt||actions?'<figcaption><span>'+escapeHTML(alt)+'</span>'+actions+'</figcaption>':''}</figure>`
+  const image=`<img ${source} alt="${escapeHTML(alt||'课程插图')}" referrerpolicy="no-referrer" draggable="false">`
+  const attrs=editing?` contenteditable="false" data-picture="${escapeHTML(url)}" data-alt="${escapeHTML(alt)}"`:''
+  return `<figure class="picture"${attrs}>${editing?image:guardedFrame(image)}${alt||actions?'<figcaption><span>'+escapeHTML(alt)+'</span>'+actions+'</figcaption>':''}</figure>`
 }
 export function videoBlock(url,id,editing=false,portable=false){
   const local=/^clip:[a-f0-9]{32}$/.test(url)
   const src=local?url.slice(5):materialUrl(url)
   if(!src)return ''
   const source=local?`data-clip="${src}"`:`src="${escapeHTML(src)}"`
+  if(!editing){
+    const player=`<video playsinline preload="metadata" controlslist="nodownload noremoteplayback nofullscreen" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" draggable="false" data-movie="${Number(id)||0}" ${source} aria-label="课程视频"></video>`
+    return '<figure class="film">'+guardedFrame(player,true)+'</figure>'
+  }
   const reference=local?'本地视频':`<a target="_blank" rel="noopener noreferrer" href="${escapeHTML(src)}">打开原视频 ↗</a>`
   const actions=editing?'<button type="button" data-remove-video>移除视频</button>':''
   return `<figure class="film" contenteditable="false" data-film="${escapeHTML(url)}"><video controls playsinline preload="metadata" data-movie="${Number(id)||0}" ${source} aria-label="课程视频"></video><figcaption>${reference}${actions}</figcaption></figure>`
@@ -77,7 +84,7 @@ export function proseBlocks(body,id=0,editing=false,portable=false) {
     if(marker){fence=marker[1];continue}
     const heading=line.match(/^#{1,6}\s+(.+)/)
     const movie=mediaBlock(line)||(isVideo(line)?materialUrl(line):'')
-    const picture=imageBlock(line)
+    const picture=imageBlock(line)||(isImage(line)?{url:materialUrl(line),alt:''}:null)
     if(picture)out.push(pictureBlock(picture,editing))
     else if(movie)out.push(videoBlock(movie,id,editing,portable))
     else if(heading)out.push('<h3>'+richLine(heading[1],editing)+'</h3>')
@@ -94,6 +101,7 @@ export function lessonText(body,id,portable=false) {
 export function lessonMedia(lesson,portable=false){
   const url=materialUrl(lesson.resource)
   if(!url)return ''
+  if(isImage(url))return pictureBlock({url,alt:''})
   return isVideo(url)?videoBlock(url,lesson.id,false,portable):
     `<a class="resource" href="${escapeHTML(url)}" rel="noopener noreferrer" target="_blank">查看资料 ↗ <small>${escapeHTML(new URL(url).hostname)}</small></a>`
 }
@@ -105,8 +113,13 @@ export function announcement(c) {
   return c.notice?`<aside><b>课程公告</b><div>${escapeHTML(c.notice)}</div></aside>`:''
 }
 
-// Only the published course content is projected. No app state or teacher controls.
-export function learnerFile(c,clips={}) {
+export function hasCourseMedia(c){
+  return c.lessons.some(l=>lessonContent(l).includes('data-guard class="guard '))
+}
+
+// A marked media copy contains rendered lessons and their assets. The structured
+// editing document lives only in teacher backups or legacy/plain-text handouts.
+export function learnerFile(c,clips={},copy='') {
   if(!c.live||!c.lessons.length)throw Error('请先发布课程')
   const published={
     title:c.title,notice:c.notice||'',
@@ -120,7 +133,11 @@ export function learnerFile(c,clips={}) {
       published.clips[id]=clips[id]
     }
   }
-  const embedded=JSON.stringify(published).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
+  const guarded=hasCourseMedia(c)
+  const trace=/^[0-9A-F]{8}$/.test(copy)?copy:'OFFLINE'
+  const marker=guarded?'fuyao-media-v2':'fuyao-v1'
+  const contents=guarded?{clips:published.clips||{}}:published
+  const embedded=JSON.stringify(contents).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
   const nav=c.lessons.map((l,i)=>`<a href="#unit-${i}"><span>${String(i+1).padStart(2,'0')}</span>${escapeHTML(l.title)}</a>`).join('')
   const sections=c.lessons.map((l,i)=>`<section id="unit-${i}">
     <small>第 ${i+1} 节 / 共 ${c.lessons.length} 节</small><h2>${escapeHTML(l.title)}</h2>
@@ -145,13 +162,15 @@ article,aside,pre{white-space:pre-wrap;margin:22px 0}blockquote,aside,pre{backgr
 .film{margin:22px 0}.film video{display:block;aspect-ratio:16/9}.film figcaption{font-size:13px;color:#56746c;margin-top:6px}
 video{width:100%;max-height:75vh;background:#132f29;border-radius:12px}footer{display:flex;justify-content:space-between;margin-top:28px}
 input{accent-color:#126153}
-</style></head><body id="top"><template id="fuyao-v1">${embedded}</template><header><b>扶摇课堂　/　学员版</b>
-<h1>${escapeHTML(c.title)}</h1><p>本文件可独立阅读，外链视频和资料需要联网。进度只在本页有效。</p>
+${guarded?guardCSS():''}
+</style></head><body id="top"><template id="${marker}">${embedded}</template><header><b>扶摇课堂　/　学员版</b>
+<h1>${escapeHTML(c.title)}</h1><p>${guarded?'仅供个人学习 · 水印副本 '+trace+'。请勿录屏或转发。':'本文件可独立阅读。'}外链资料需要联网。进度只在本页有效。</p>
 ${announcement(c)}<output id="count" aria-live="polite"></output></header>
 ${c.lessons.length>1?'<nav>'+nav+'</nav>':''}${sections}
 \x3cscript>
-const clips=JSON.parse(document.getElementById('fuyao-v1').content.textContent).clips||{}
+const clips=JSON.parse(document.getElementById('${marker}').content.textContent).clips||{}
 for(const v of document.querySelectorAll('video[data-clip],img[data-clip]'))v.src=clips[v.dataset.clip]||''
+${guarded?';('+protectMedia.toString()+')(document,"副本 '+trace+'")':''}
 const units=Array.from(document.querySelectorAll('section'))
 function progress(){
   const done=document.querySelectorAll('input:checked').length

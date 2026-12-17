@@ -84,6 +84,7 @@ export function editStructure(state,action,index=state.index) {
 
 // Never load imported HTML in a frame or parse it into the live DOM.
 export function parseWorkbook(source) {
+  if(source.includes('<template id="fuyao-media-v2">'))throw Error('带水印的学员副本仅供阅读，请导入教师下载的草稿 JSON')
   const marker='<template id="fuyao-v1">'
   const start=source.indexOf(marker)
   const end=source.indexOf('</template>',start)

@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { snapshot,restoreToEmpty } from './storage.mjs'
 import { migrate } from './migrate.mjs'
 import { editPlan,validatePlan,preparePlan } from './public/course.mjs'
+import {guardCSS} from './public/guard.mjs'
 import {mediaLibrary} from './media.mjs'
 import { seed } from './seed.mjs'
 
@@ -325,6 +326,10 @@ async function api(req,res,b) {
   check(u,'请重新登录',401)
   if(b.actor!==undefined) check(b.actor===u.id,'登录账号已切换，请刷新',409)
   if(b.action==='status') return {stamp:stamp(u)}
+  if(b.action==='view'){
+    limit('view:'+u.id,120)
+    return media.authorize(u,hash,b)
+  }
   if(b.action==='compose')return atomic(()=>compose(u,b))
   if(b.action==='deleteDraft')return atomic(()=>{
     check(u.teacher&&Number.isSafeInteger(b.cid))
@@ -356,21 +361,28 @@ async function api(req,res,b) {
 }
 function currentUser(req){
   const hash=digest(req.headers.cookie?.match(new RegExp('(?:^|; *)'+(demo?'fy_demo':'fy')+'=([a-f0-9]{64})(?:;|$)'))?.[1]||'')
-  return one('SELECT u.id,u.teacher FROM users u JOIN sessions s ON s.uid=u.id WHERE s.hash=? AND s.expires>?',hash,Date.now())
+  return one('SELECT u.id,u.teacher,s.hash AS session FROM users u JOIN sessions s ON s.uid=u.id WHERE s.hash=? AND s.expires>?',hash,Date.now())
 }
-const files={'/document.mjs':['document.mjs','text/javascript'],'/writer.mjs':['writer.mjs','text/javascript'],'/clips.mjs':['clips.mjs','text/javascript'],'/reader.mjs':['reader.mjs','text/javascript'],'/editor.mjs':['editor.mjs','text/javascript'],'/course.mjs':['course.mjs','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/mountains.svg':['mountains.svg','image/svg+xml']}
+const files={'/guard.mjs':['guard.mjs','text/javascript'],'/document.mjs':['document.mjs','text/javascript'],'/writer.mjs':['writer.mjs','text/javascript'],'/clips.mjs':['clips.mjs','text/javascript'],'/reader.mjs':['reader.mjs','text/javascript'],'/editor.mjs':['editor.mjs','text/javascript'],'/course.mjs':['course.mjs','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/mountains.svg':['mountains.svg','image/svg+xml']}
 createServer(async(req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer')
+  res.setHeader('Permissions-Policy','picture-in-picture=(), display-capture=()')
+  res.setHeader('X-Frame-Options','DENY')
   res.setHeader('Cache-Control','no-store')
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Content-Security-Policy',"default-src 'self'; media-src 'self' https: blob:; img-src 'self' https: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
   res.setHeader('Content-Type','application/json; charset=utf-8')
   try {
-    const movie=req.url.match(/^\/clips\/([a-f0-9]{32})$/)
-    if(movie&&['HEAD','GET'].includes(req.method)){
+    const original=req.url.match(/^\/clips\/([a-f0-9]{32})$/)
+    const view=req.url.match(/^\/view\/([a-f0-9]{48})\/([a-f0-9]{32})$/)
+    if((view||original)&&['HEAD','GET'].includes(req.method)){
       const user=currentUser(req)
       check(user,'请重新登录',401)
-      return media.serve(req,res,user,movie[1])
+      return media.serve(req,res,user,view?view[2]:original[1],view?.[1])
+    }
+    if(req.method==='GET'&&req.url==='/guard.css'){
+      res.setHeader('Content-Type','text/css; charset=utf-8')
+      return res.end(guardCSS())
     }
     if(req.method==='GET' && Object.hasOwn(files,req.url)) {
       const [path,type]=files[req.url]
