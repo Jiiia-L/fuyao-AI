@@ -101,11 +101,12 @@ if __name__ == "__main__":
         try:
             with demo_url(folder) as url:
                 for offline, width in [(False, 1280), (True, 390)]:
-                    page = browser.new_page(viewport={"width": width, "height": 844})
+                    context = browser.new_context(viewport={"width": width, "height": 844})
                     try:
+                        page = context.new_page()
                         check(page, (ROOT / "Offline.html").as_uri() if offline else url, folder, offline)
                         print("PASSED", "offline" if offline else "server", width)
                     finally:
-                        page.close()
+                        context.close()
         finally:
             browser.close()
