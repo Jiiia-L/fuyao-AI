@@ -1,0 +1,37 @@
+.banner{padding:78rpx 48rpx 0;background-color:#d8e9df;background-position:70% 50%;height:370rpx}
+.brand{font-size:54rpx;letter-spacing:4rpx;font-weight:700}
+.motto{font-size:27rpx;color:#365f54;margin-top:6rpx}
+.login{padding:44rpx}
+.login .section{margin-bottom:28rpx}
+.switch{margin:17rpx auto 0}
+.demo,.tip{margin:0 0 30rpx}
+.demo .small{text-align:center;margin-top:14rpx}
+.head{margin:0 0 32rpx}
+.identity{justify-content:flex-start;text-align:left;font-size:31rpx;font-weight:600;margin-right:36rpx}
+.avatar{display:flex;align-items:center;justify-content:center;width:68rpx;height:68rpx;margin-right:18rpx;border-radius:50%;background:#deebe0;color:#17624e;flex:none}
+.join{font-size:28rpx;font-weight:550}
+.plus{font-size:36rpx;margin-right:6rpx;line-height:1}
+.hero{background:#105747;color:#fff;border-radius:36rpx;position:relative;overflow:hidden}
+.illustration{position:absolute;right:0;bottom:0;top:0;width:57%;background-position:right center}
+.hero-copy{position:relative;padding:38rpx 36rpx;background:linear-gradient(90deg,#105747 0%,#105747 34%,rgba(16,87,71,.66) 58%,transparent 86%)}
+.eyebrow{font-size:25rpx;color:#d3ebcd;letter-spacing:2rpx}
+.flag{width:19rpx;height:26rpx;background:linear-gradient(135deg,#ffcf8c 50%,transparent 51%) bottom left/51% 10rpx no-repeat,linear-gradient(225deg,#ffcf8c 50%,transparent 51%) bottom right/51% 10rpx no-repeat,linear-gradient(#ffcf8c,#ffcf8c) top/100% 16rpx no-repeat;margin-right:12rpx}
+.headline{margin:24rpx 0 10rpx;font-size:41rpx;font-weight:650;line-height:1.35;max-width:78%;display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all;text-shadow:0 1px 6px #155548}
+.subtitle{font-size:26rpx;max-width:76%;color:#edf8f1;text-shadow:0 1px 4px #154738}
+.resume{margin-top:36rpx;border-radius:45rpx;font-size:28rpx;width:228rpx;min-height:78rpx;padding:16rpx}
+.play{width:0;height:0;border-left:16rpx solid #185742;border-bottom:11rpx solid transparent;border-top:11rpx solid transparent;margin-left:20rpx}
+.library{margin:48rpx 0 20rpx}
+.tabs{margin-bottom:8rpx}
+.tab{border-radius:32rpx;padding:12rpx 28rpx;color:#61746c;font-size:27rpx;margin-right:10rpx}
+.selected,.selected.button-hover{background:#dfeee3;color:#165e4d;font-weight:600}
+.course{width:100%;text-align:left;padding:30rpx 0;border-bottom:1rpx solid #e2e7df}
+.cover{flex:none;background-color:#dfebe4;width:142rpx;height:142rpx;border-radius:24rpx;margin-right:26rpx}
+.name{font-size:32rpx;font-weight:600}
+.by{margin:9rpx 0 17rpx}
+.count{margin-left:28rpx;font-size:24rpx;font-weight:500;color:#376254}
+.empty{padding:72rpx 0;text-align:center}
+.blank{padding:36rpx 0}
+.blank-art{border-radius:32rpx;height:260rpx;margin-bottom:54rpx}
+.shade{position:fixed;top:0;bottom:0;left:0;right:0;background:rgba(9,38,31,.42);z-index:10}
+.sheet{position:fixed;z-index:11;bottom:0;left:0;right:0;padding:34rpx 38rpx calc(40rpx + env(safe-area-inset-bottom));background:#f7f8f3;border-radius:36rpx 36rpx 0 0}
+.sheet .field{margin:36rpx 0}

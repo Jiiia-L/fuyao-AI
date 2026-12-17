@@ -1,0 +1,20 @@
+.detail{padding-bottom:calc(180rpx + env(safe-area-inset-bottom))}
+.top{margin:16rpx 0 36rpx}
+.book{width:146rpx;height:160rpx;border-radius:26rpx;margin-right:26rpx;flex:none}
+.title{font-size:42rpx}
+.tutor{margin-top:16rpx}
+.track{padding:26rpx 32rpx;color:#285647;font-size:27rpx}
+.ratio{font-weight:650}
+.track .progress{margin-top:20rpx;height:12rpx}
+.notice{padding:26rpx 30rpx;margin-top:24rpx;border-radius:28rpx;background:#fcf0d9;color:#745432;font-size:28rpx}
+.tag{font-weight:600}
+.notice-body{white-space:pre-wrap;word-break:break-all;margin-top:10rpx}
+.brief{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.section{margin:44rpx 0 20rpx}
+.lesson{width:100%;padding:28rpx 22rpx;text-align:left;border-bottom:1rpx solid #e4ebe4;word-break:break-all}
+.num{font-size:26rpx;color:#73867e;width:50rpx;height:50rpx;flex:none;text-align:center;line-height:50rpx;background:#ecf0e9;border-radius:50%;margin-right:22rpx}
+.lesson .small{color:#32735e;margin-top:6rpx;font-weight:400}
+.done{color:#11684c;background:#dcece1;font-weight:700}
+.active{background:#dfefe4;border-radius:24rpx;color:#0f604b;font-weight:600;border-color:transparent}
+.active .num{background:#125f4e;color:white}
+.chevron{color:#799387}

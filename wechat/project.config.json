@@ -1,0 +1,14 @@
+{
+  "description": "扶摇课堂 · 学员端",
+  "projectname": "fuyao-student",
+  "appid": "touristappid",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "miniprogram/",
+  "setting": {
+    "es6": true,
+    "postcss": true,
+    "minified": true,
+    "urlCheck": false,
+    "uploadWithSourceMap": false
+  }
+}

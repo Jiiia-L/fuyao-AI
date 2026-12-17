@@ -1,0 +1,53 @@
+<page-meta page-style="{{expanded>=0?'overflow:hidden;':''}}"/>
+<view wx:if="{{state==='loading'}}" class="state small">正在打开小节…</view>
+<view wx:elif="{{state!=='ready'}}" class="state">
+  <view class="section">{{state==='captured'?'学习已暂停':state==='unsupported'?'暂时无法播放':'无法读取小节'}}</view>
+  <view class="small">{{error}}</view>
+  <button wx:if="{{!backOnly}}" class="primary" bindtap="load">{{state==='captured'?'继续学习':'重新验证'}}</button>
+  <button class="secondary" bindtap="directory">回到目录</button>
+</view>
+<view wx:else class="page reading">
+  <view class="between lesson-bar">
+    <button class="line course-label" bindtap="directory">{{courseTitle}}</button>
+    <view class="small">{{number}} / {{total}}</view>
+  </view>
+  <view class="progress"><view class="fill" style="width:{{progress}}%"/></view>
+  <view class="row chapter">第 {{number}} 节<text wx:if="{{completed}}" class="finished">已学完</text></view>
+  <view class="title">{{lessonTitle}}</view>
+  <view wx:if="{{preview}}" class="preview">开发工具预览 · 录屏保护需在真机验证</view>
+  <block wx:for="{{blocks}}" wx:key="index">
+    <rich-text wx:if="{{item.type==='text'}}" class="copy" nodes="{{item.html}}" user-select="{{false}}"/>
+    <button wx:elif="{{item.type==='link'}}" class="resource" bindtap="copy" data-index="{{index}}">
+      <view class="grow line">资料 · {{item.alt}}</view><view class="link">复制链接</view>
+    </button>
+    <view wx:elif="{{item.failed}}" class="failed">
+      <view class="small">加载失败，请检查网络或联系老师确认素材格式。</view>
+      <button class="link" bindtap="load">重试</button>
+    </view>
+    <block wx:elif="{{item.type==='image'}}">
+      <view class="picture">
+        <image src="{{item.src}}" mode="widthFix" show-menu-by-longpress="{{false}}" binderror="mediaError" data-index="{{index}}" aria-label="{{item.alt||'课程插图'}}"/>
+        <view class="water" style="left:{{point[0]}}%;top:{{point[1]}}%">{{mark}} · {{stamp}}</view>
+      </view>
+      <view wx:if="{{item.alt}}" class="caption small">{{item.alt}}</view>
+    </block>
+    <view wx:elif="{{item.type==='video'}}" class="film {{expanded===index?'cinema':''}}">
+      <video id="film{{index}}" src="{{item.src}}" initial-time="{{item.start}}" controls="{{true}}" object-fit="contain"
+        show-fullscreen-btn="{{false}}" show-casting-button="{{false}}" show-screen-lock-button="{{false}}"
+        enable-auto-rotation="{{false}}" auto-pause-if-navigate="{{true}}" auto-pause-if-open-native="{{true}}"
+        data-index="{{index}}" bindplay="play" bindtimeupdate="time" bindpause="saveTimes" bindended="ended" binderror="mediaError">
+        <cover-view class="water" style="left:{{point[0]}}%;top:{{point[1]}}%">{{mark}} · {{stamp}}</cover-view>
+      </video>
+      <view class="tools between">
+        <view class="mode">{{item.start?'已从 '+item.start+' 秒处续播':'课程视频'}}</view>
+        <button bindtap="zoom" class="zoom" data-index="{{index}}">{{expanded===index?'还原画面':'放大观看'}}</button>
+      </view>
+    </view>
+  </block>
+  <view wx:if="{{next}}" class="upnext"><view class="small">接下来</view><view>{{next}}</view></view>
+  <view class="dock">
+    <button class="jump" bindtap="directory" disabled="{{busy}}">目录</button>
+    <button class="jump" wx:if="{{hasPrevious}}" bindtap="previous" disabled="{{busy}}">上一节</button>
+    <button class="primary" loading="{{busy}}" disabled="{{busy}}" bindtap="finish">{{action}}<view wx:if="{{next}}" class="chevron"/></button>
+  </view>
+</view>

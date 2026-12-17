@@ -1,0 +1,92 @@
+<view wx:if="{{state==='loading'}}" class="state small">正在打开课堂…</view>
+<view wx:elif="{{state==='preview'||state==='error'}}" class="state">
+  <view wx:if="{{local}}" class="landscape blank-art"/>
+  <view class="section">{{local?'扶摇课堂 · 本机预览':'暂时无法打开课堂'}}</view>
+  <view class="small">{{local?'可直接体验图文和视频课程，示例进度只保存在本机。':error}}</view>
+  <button wx:if="{{local}}" class="primary" bindtap="example">体验内置示例</button>
+  <button class="{{local?'secondary':'primary'}}" bindtap="refresh">{{local?'连接本地课堂':'重新连接'}}</button>
+  <view wx:if="{{local}}" class="small">{{error||'已在 Mac 上启动课堂？连接后可学习老师发布的课程。'}}</view>
+</view>
+<view wx:elif="{{state==='auth'}}" class="welcome">
+  <view class="landscape banner">
+    <view class="brand">扶摇课堂</view>
+    <view class="motto">学一点，再往前一步。</view>
+  </view>
+  <view class="page login">
+    <view class="section">{{binding?(mode==='login'?'绑定已有学员账号':'用微信加入课程'):(mode==='login'?'登录学员端':'加入第一门课')}}</view>
+    <view wx:if="{{binding}}" class="small tip">{{mode==='login'?'验证原账号后，下次可以用微信直接登录。':'填写老师给你的邀请码，创建与当前微信绑定的学员账号。'}}</view>
+    <view wx:if="{{demo}}" class="demo">
+      <button class="primary" bindtap="demo" loading="{{pending}}" disabled="{{pending}}">体验学员课堂<view class="chevron"/></button>
+      <view class="small">演示课堂 · 请勿填写真实个人信息</view>
+      <button wx:if="{{local}}" class="switch link" bindtap="example">离线体验视频示例</button>
+    </view>
+    <button wx:if="{{wechat && !binding}}" class="primary fast" bindtap="authorize" disabled="{{pending}}" loading="{{pending}}">微信快捷登录</button>
+    <form bindsubmit="submit">
+      <block wx:if="{{mode==='register'}}">
+        <input class="field" name="code" value="{{invite}}" maxlength="20" placeholder="课程邀请码"/>
+        <input class="field" name="name" maxlength="24" placeholder="老师能认出的姓名"/>
+      </block>
+      <block wx:if="{{mode==='login'||!binding}}">
+        <input class="field" name="login" maxlength="40" placeholder="{{mode==='login'?'学员账号':'设置账号，至少 3 个字符'}}"/>
+        <input class="field" name="password" password="{{true}}" maxlength="128" placeholder="{{mode==='login'?'登录密码':'设置密码，至少 10 个字符'}}"/>
+      </block>
+      <view class="warn" wx:if="{{error}}">{{error}}</view>
+      <button class="{{demo||(wechat && !binding)?'secondary':'primary'}}" form-type="submit" loading="{{pending}}" disabled="{{pending}}">{{mode==='login'?(binding?'验证并绑定':'账号登录'):(binding?'创建并绑定微信':'注册并加入课程')}}</button>
+    </form>
+    <button class="link switch" bindtap="changeMode">{{mode==='login'?'第一次来？用邀请码加入':'已有学员账号？去登录'}}</button>
+    <button wx:if="{{binding}}" class="link switch" bindtap="cancelBinding">取消微信绑定</button>
+  </view>
+</view>
+<view wx:else class="page home">
+  <view class="between head">
+    <button class="row grow identity" bindtap="account" aria-label="管理登录账号">
+      <view class="avatar">{{initial}}</view><view class="line">{{user.name}}{{offline?' · 内置示例':''}}</view>
+    </button>
+    <button class="link join" bindtap="openJoin"><view class="plus">＋</view>加入课程</button>
+  </view>
+  <block wx:if="{{focusCourse}}">
+    <view class="hero">
+      <view class="ridge illustration"/>
+      <view class="hero-copy">
+        <view class="eyebrow row"><view class="flag"/>{{focusCourse.complete?'已学完全部课程':focusCourse.started?'上次学到':'从这里开始'}}</view>
+        <view class="headline">{{focusCourse.title}}</view>
+        <view class="subtitle line">第 {{focusCourse.number}} 节　{{focusCourse.nextTitle}}</view>
+        <button class="light resume" bindtap="resume">{{focusCourse.verb}}<view class="play"/></button>
+      </view>
+    </view>
+    <view class="between library"><view class="section">我的课程</view><view class="small">{{courses.length}} 门课程</view></view>
+    <view class="row tabs">
+      <button wx:for="{{tabs}}" wx:key="*this" class="tab {{filter===index?'selected':''}}" data-index="{{index}}" bindtap="filter">{{item}}</button>
+    </view>
+    <button class="course row" wx:for="{{courses}}" wx:key="id" data-cid="{{item.id}}" bindtap="openCourse">
+      <view class="cover art{{item.art}}"/>
+      <view class="grow">
+        <view class="line name">{{item.title}}</view>
+        <view class="small line by">{{item.teacher}}</view>
+        <view class="row">
+          <view class="progress grow"><view class="fill" style="width:{{item.percent}}%"/></view>
+          <view class="count">{{item.complete?'已学完':item.completed+' / '+item.total+' 节'}}</view>
+        </view>
+      </view>
+    </button>
+    <view wx:if="{{!courses.length}}" class="empty small">{{filter===1?'全部学完了，可以回顾感兴趣的小节。':'学完一门课程后，会在这里看到它。'}}</view>
+  </block>
+  <view wx:else class="state blank">
+    <view class="landscape blank-art"/>
+    <view class="section">欢迎来上课</view>
+    <view class="small">填写老师发来的邀请码，加入第一门课程。</view>
+    <button class="primary" bindtap="openJoin">加入课程</button>
+  </view>
+</view>
+<block wx:if="{{joining}}">
+  <view class="shade" bindtap="hideJoin"/>
+  <view class="sheet">
+    <view class="between"><view class="section">加入课程</view><button class="link" bindtap="hideJoin">取消</button></view>
+    <form bindsubmit="join">
+      <input class="field" name="code" value="{{invite}}" focus="{{true}}" maxlength="20" placeholder="输入老师发来的邀请码"/>
+      <view wx:if="{{offline}}" class="small">示例邀请码为 FYDEMO</view>
+      <view class="warn" wx:if="{{error}}">{{error}}</view>
+      <button class="primary" form-type="submit" disabled="{{pending}}" loading="{{pending}}">确认加入</button>
+    </form>
+  </view>
+</block>

@@ -1,7 +1,7 @@
 {
   "name": "fuyao-ai",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "engines": {"node": ">=24"},
   "scripts": {
@@ -9,6 +9,7 @@
     "demo": "node server.mjs --demo",
     "offline": "node scripts/build-offline.mjs",
     "backup": "node server.mjs --backup",
+    "wechat:build": "node scripts/mini-build.mjs",
     "test": "node --test"
   }
 }

@@ -1,0 +1,30 @@
+<view wx:if="{{error}}" class="state">
+  <view class="section">无法打开课程</view>
+  <view class="small">{{error}}</view>
+  <button class="primary" bindtap="refresh">重新加载</button>
+</view>
+<view wx:elif="{{!course}}" class="state small">正在读取课程…</view>
+<view wx:else class="page detail">
+  <view class="row top">
+    <view class="book art{{course.art}}"/>
+    <view class="grow">
+      <view class="title">{{course.title}}</view>
+      <view class="small tutor">{{course.teacher}}　·　共 {{course.total}} 节</view>
+    </view>
+  </view>
+  <view class="card track">
+    <view class="between"><view>已学 {{course.completed}} / {{course.total}} 节</view><view class="ratio">{{course.percent}}%</view></view>
+    <view class="progress"><view class="fill" style="width:{{course.percent}}%"/></view>
+  </view>
+  <view wx:if="{{course.notice}}" class="notice" bindtap="toggle">
+    <view class="between"><view class="tag">课程公告</view><view wx:if="{{course.notice.length>34}}" class="small">{{expanded?'收起':'展开'}}</view></view>
+    <view class="notice-body {{!expanded && course.notice.length>34?'brief':''}}">{{course.notice}}</view>
+  </view>
+  <view class="section">课程目录</view>
+  <button wx:for="{{course.lessons}}" wx:key="id" class="lesson row {{item.id===course.target && !course.complete?'active':''}}" data-lid="{{item.id}}" bindtap="go">
+    <view class="num {{item.done?'done':''}}">{{item.done?'✓':index+1}}</view>
+    <view class="grow">{{item.title}}<view class="small" wx:if="{{item.id===course.target && !course.complete}}">{{course.verb}}</view></view>
+    <view class="chevron"/>
+  </button>
+  <view class="dock"><button class="primary" bindtap="go">{{course.verb}} · 第 {{course.number}} 节</button></view>
+</view>

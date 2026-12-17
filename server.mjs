@@ -9,6 +9,7 @@ import { migrate } from './migrate.mjs'
 import { editPlan,validatePlan,preparePlan } from './public/course.mjs'
 import {guardCSS} from './public/guard.mjs'
 import {mediaLibrary} from './media.mjs'
+import {miniProgram,wechatIdentity} from './mini.mjs'
 import { seed } from './seed.mjs'
 
 process.umask(0o077)
@@ -55,6 +56,7 @@ function field(value,max,min=1) {
     '请填写 '+min+' 至 '+max+' 个字符',400)
   return value.trim()
 }
+const mini=miniProgram(db,{one,all,run,media})
 if (command==='--has-teacher') process.exit(one('SELECT id FROM users WHERE teacher=1')?0:1)
 if (command==='--reset' && !demo) {
   const login=field(process.argv[3],40,3).toLowerCase()
@@ -64,8 +66,9 @@ if (command==='--reset' && !demo) {
     if(!u)throw Error('账号不存在')
     run('UPDATE users SET password=? WHERE id=?',password,u.id)
     run('DELETE FROM sessions WHERE uid=?',u.id)
+    run('DELETE FROM wechat_bindings WHERE uid=?',u.id)
   })
-  console.log('密码已更新，旧会话已撤销')
+  console.log('密码已更新，旧会话和微信绑定已撤销')
   process.exit(0)
 }
 if (command==='--teacher' && !demo) {
@@ -279,32 +282,55 @@ function limit(key,max) {
   check(++attempts.get(key).count<=max,'操作频繁，请稍后再试',429)
 }
 const secure=process.env.SECURE_COOKIE==='1' && !demo
-async function api(req,res,b) {
+const miniActions=new Set(['hello','demo','wechat','login','register','logout','home','course','read','beat','close','join','done'])
+async function api(req,res,b,mp) {
   const keyName=demo?'fy_demo':'fy'
-  const hash=digest(req.headers.cookie?.match(new RegExp('(?:^|; *)'+keyName+'=([a-f0-9]{64})(?:;|$)'))?.[1]||'')
+  const bearer=mp&&req.headers.authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1]
+  const hash=mp?digest('mini:'+(bearer||'')):digest(req.headers.cookie?.match(new RegExp('(?:^|; *)'+keyName+'=([a-f0-9]{64})(?:;|$)'))?.[1]||'')
+  let identity
+  if(mp){
+    check(miniActions.has(b.action),'学员端不支持此操作')
+    const enabled=!!(process.env.WX_APP_ID&&process.env.WX_APP_SECRET&&!demo)
+    if(b.action==='hello')return {demo,wechat:enabled}
+    if(b.action==='wechat'||(['login','register'].includes(b.action)&&b.wxCode!==undefined)){
+      check(enabled,'当前课堂未启用微信登录',403)
+      limit('wx:'+req.socket.remoteAddress,60)
+      identity=await wechatIdentity(b.wxCode)
+    }
+  }
   const cookie=(value,ttl)=>res.setHeader('Set-Cookie',keyName+'='+value+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+ttl+(secure?'; Secure':''))
   const session=uid=>{
+    if(mp){
+      check(one('SELECT id FROM users WHERE id=? AND teacher=0',uid),'请使用学员账号登录')
+      mini.bind(identity,uid)
+    }
     const key=token()
     run('DELETE FROM sessions WHERE hash=? OR expires<=?',hash,Date.now())
-    run('INSERT INTO sessions VALUES(?,?,?)',digest(key),uid,Date.now()+86400000)
+    run('INSERT INTO sessions VALUES(?,?,?)',digest(mp?'mini:'+key:key),uid,Date.now()+86400000)
+    if(mp)return {token:key}
     cookie(key,86400)
     return {}
   }
   if(b.action==='logout') {
     run('DELETE FROM sessions WHERE hash=?',hash)
-    cookie('',0)
+    if(!mp)cookie('',0)
     return {}
   }
-  if(demo && b.action==='demo') return session(b.teacher?1:2)
+  if(mp&&b.action==='wechat'){
+    const existing=mini.bound(identity)
+    return existing?atomic(()=>session(existing)):{needsBinding:true}
+  }
+  if(demo && b.action==='demo') return session(!mp&&b.teacher?1:2)
   if(['login','register'].includes(b.action)) {
     limit(req.socket.remoteAddress,25)
-    const login=field(b.login,40,3).toLowerCase()
-    const password=field(b.password,128,10)
+    const quick=identity&&b.action==='register'&&b.login===undefined
+    const login=quick?'wx_'+token(10):field(b.login,40,3).toLowerCase()
+    const password=quick?null:field(b.password,128,10)
     if(b.action==='register') {
       const name=field(b.name,24)
       const code=field(b.code,20).toUpperCase()
       check(one('SELECT id FROM courses WHERE code=? AND live=1',code),'邀请码有误或课程未开放',400)
-      const encrypted=await derive(password,token())
+      const encrypted=quick?null:await derive(password,token())
       return atomic(()=>{
         const c=one('SELECT id FROM courses WHERE code=? AND live=1',code)
         check(c,'邀请码有误或课程未开放',400)
@@ -319,12 +345,19 @@ async function api(req,res,b) {
     const verify=await derive(password,u?.password?.split(':')[0]||token())
     check(u?.password && timingSafeEqual(Buffer.from(verify),Buffer.from(u.password)),'账号或密码错误',401)
     check(one('SELECT id FROM users WHERE id=? AND password=?',u.id,u.password),'账号已更新，请重新登录',401)
-    return session(u.id)
+    return atomic(()=>session(u.id))
   }
   const u=one('SELECT u.id,u.name,u.teacher FROM users u JOIN sessions s ON s.uid=u.id WHERE s.hash=? AND s.expires>?',hash,Date.now())
   if(b.action==='load') return u?atomic(()=>dashboard(u),true):{demo}
   check(u,'请重新登录',401)
   if(b.actor!==undefined) check(b.actor===u.id,'登录账号已切换，请刷新',409)
+  if(mp){
+    check(!u.teacher)
+    if(!['done','join'].includes(b.action)){
+      limit('mp:'+u.id,150)
+      return atomic(()=>mini.handle(u,hash,b),b.action!=='read')
+    }
+  }
   if(b.action==='status') return {stamp:stamp(u)}
   if(b.action==='view'){
     limit('view:'+u.id,120)
@@ -373,6 +406,8 @@ createServer(async(req,res)=>{
   res.setHeader('Content-Security-Policy',"default-src 'self'; media-src 'self' https: blob:; img-src 'self' https: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
   res.setHeader('Content-Type','application/json; charset=utf-8')
   try {
+    const native=req.url.match(/^\/mp-media\/([a-f0-9]{48})\/([a-f0-9]{32})$/)
+    if(native&&['HEAD','GET'].includes(req.method))return media.serveMini(req,res,native[1],native[2])
     const original=req.url.match(/^\/clips\/([a-f0-9]{32})$/)
     const view=req.url.match(/^\/view\/([a-f0-9]{48})\/([a-f0-9]{32})$/)
     if((view||original)&&['HEAD','GET'].includes(req.method)){
@@ -389,21 +424,23 @@ createServer(async(req,res)=>{
       res.setHeader('Content-Type',type+'; charset=utf-8')
       return res.end(readFileSync(new URL('./public/'+path,import.meta.url)))
     }
-    check(req.url==='/api' && req.method==='POST','路径不存在',404)
+    const mp=req.url==='/mini'
+    check((mp||req.url==='/api') && req.method==='POST','路径不存在',404)
     if(req.headers.origin) {
       let host
       try {host=new URL(req.headers.origin).host} catch {}
-      check(host && host===req.headers.host)
+      check((host && host===req.headers.host)||(mp && req.headers.origin==='https://servicewechat.com'))
     }
-    check(req.headers['content-type']==='application/json' && req.headers['x-fuyao']==='1')
-    const withMedia=req.headers['x-fuyao-clips']==='1'
+    const type=req.headers['content-type']||''
+    check((mp?/^application\/json(?:;\s*charset=utf-8)?$/i.test(type):type==='application/json')&&req.headers['x-fuyao']==='1')
+    const withMedia=!mp&&req.headers['x-fuyao-clips']==='1'
     if(withMedia)check(currentUser(req)?.teacher)
     let size=0,parts=[]
-    for await(const part of req){size+=part.length;check(size<=(withMedia?70000000:2200000),'请求过大',413);parts.push(part)}
+    for await(const part of req){size+=part.length;check(size<=(mp?8192:withMedia?70000000:2200000),'请求过大',413);parts.push(part)}
     const body=JSON.parse(Buffer.concat(parts).toString())
     check(body && typeof body.action==='string' && !Array.isArray(body) && Object.entries(body).every(([key,v])=> (body.action==='compose'&&['plan','clips'].includes(key))||['number','string','boolean'].includes(typeof v)),'参数错误',400)
     check(!body.due&&!body.task&&!(Array.isArray(body.plan?.lessons)&&body.plan.lessons.some(l=>l?.task)),'课程格式已更新，请刷新旧页面',400)
-    res.end(JSON.stringify(await api(req,res,body)))
+    res.end(JSON.stringify(await api(req,res,body,mp)))
   } catch(e) {
     res.statusCode=e.status || (e instanceof SyntaxError?400:500)
     if(res.statusCode===500) console.error(e.code||e.name)

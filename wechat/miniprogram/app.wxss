@@ -1,0 +1,33 @@
+@import "./art.wxss";
+page{background:#f7f8f3;color:#163e37;font-size:30rpx;line-height:1.55;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+view,button,text,input,form{box-sizing:border-box}
+button{margin:0;padding:0;width:auto;color:inherit;font:inherit;line-height:1.4;text-align:center;background:transparent;border:0;border-radius:0;display:flex;align-items:center;justify-content:center}
+button::after{border:none}
+button.button-hover{opacity:.68;background-color:transparent}
+button[disabled]{opacity:.55;color:inherit}
+.page{padding:30rpx 36rpx calc(56rpx + env(safe-area-inset-bottom))}
+.row,.between{display:flex;align-items:center}
+.between{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.line{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.small{font-size:25rpx;color:#647a73}
+.title{font-weight:650;font-size:48rpx;line-height:1.28;letter-spacing:-1rpx;word-break:break-all}
+.section{font-weight:600;font-size:36rpx}
+.primary,.secondary,.light{font-size:30rpx;font-weight:600;min-height:92rpx;padding:22rpx 30rpx;border-radius:24rpx}
+.primary,.primary.button-hover{color:#fff;background:#125f4e}
+.secondary,.secondary.button-hover{color:#105846;background:#e8f2eb}
+.light,.light.button-hover{color:#16493e;background:#fff}
+.link{font-size:27rpx;color:#126d56;padding:16rpx 0}
+.chevron{display:inline-block;width:15rpx;height:15rpx;transform:rotate(-45deg);border-right:3rpx solid currentColor;border-bottom:3rpx solid currentColor;margin:0 6rpx 0 16rpx;flex:none}
+.progress{height:9rpx;border-radius:12rpx;overflow:hidden;background:#e5eee8}
+.fill{height:100%;background:#27856b;border-radius:12rpx}
+.card{border:1rpx solid #e4eae2;border-radius:32rpx;background:#fff;overflow:hidden}
+.field{display:block;background:#fff;border:2rpx solid #dce5dd;border-radius:20rpx;margin:18rpx 0;padding:0 26rpx;height:96rpx;font-size:30rpx;color:#173d36}
+.field:focus{border-color:#327965}
+.warn{color:#a13f27;line-height:1.6;font-size:26rpx;margin:18rpx 0;word-break:break-all}
+.state{padding:18vh 52rpx 55rpx;text-align:center}
+.state .small{margin:20rpx auto 40rpx;max-width:560rpx;line-height:1.7}
+.state .primary,.state .secondary{margin:15rpx auto;width:fit-content;min-width:240rpx}
+.dock{position:fixed;left:0;right:0;bottom:0;background:#fff;z-index:5;border-top:1rpx solid #e6ece6;padding:20rpx 32rpx calc(20rpx + env(safe-area-inset-bottom));display:flex;align-items:center}
+.dock .primary{flex:1}
+@media (min-width:700px){.page{max-width:720px;margin:auto}.dock{padding-left:12%;padding-right:12%}}

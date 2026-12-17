@@ -1,0 +1,12 @@
+{
+  "pages": ["pages/home/index", "pages/course/index", "pages/lesson/index"],
+  "window": {
+    "navigationBarBackgroundColor": "#f7f8f3",
+    "backgroundColor": "#f7f8f3",
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "扶摇课堂",
+    "backgroundTextStyle": "dark"
+  },
+  "sitemapLocation": "sitemap.json",
+  "style": "v2"
+}

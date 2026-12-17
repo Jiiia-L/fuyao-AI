@@ -1,0 +1,29 @@
+.reading{padding:18rpx 40rpx calc(176rpx + env(safe-area-inset-bottom));word-break:break-word}
+.lesson-bar{margin:0 0 18rpx}
+.course-label{display:block;max-width:75%;font-size:27rpx;color:#53736a;text-align:left;padding:12rpx 0}
+.progress{height:6rpx}
+.chapter{font-size:26rpx;font-weight:550;letter-spacing:2rpx;color:#287158;margin:50rpx 0 16rpx}
+.finished{margin-left:16rpx;color:#577769;font-size:23rpx;letter-spacing:0}
+.title{margin-bottom:44rpx}
+.copy{display:block;color:#233e37;line-height:1.95;font-size:34rpx;overflow-wrap:anywhere;word-break:break-word}
+.resource,.failed{margin:32rpx 0;background:#e7f0e7;border-radius:18rpx;padding:16rpx 24rpx}
+.resource{font-size:28rpx;text-align:left;width:100%}
+.resource .link{margin-left:32rpx}
+.upnext{border-top:1rpx solid #dde6db;margin-top:70rpx;padding-top:30rpx}
+.upnext .small{margin-bottom:6rpx}
+.jump{min-height:90rpx;margin-right:38rpx;font-size:28rpx}
+.picture,.film{border-radius:20rpx;position:relative;overflow:hidden;margin:30rpx 0;background:#e6eeea}
+.picture image{display:block;width:100%}
+.caption{text-align:center;margin:-12rpx 0 40rpx}
+.preview{font-size:24rpx;color:#856339;margin:16rpx 0}
+.film{background:#102721;color:white}
+.film video{width:100%;height:377rpx;display:block;background:#0c1a17}
+.water{position:absolute;font-size:21rpx;line-height:1.5;white-space:nowrap;z-index:2;pointer-events:none;padding:5rpx 10rpx;border-radius:6rpx;background:rgba(0,21,18,.37);color:rgba(255,255,255,.81)}
+.tools{padding:0 24rpx;height:78rpx;font-size:24rpx}
+.zoom{font-size:26rpx;color:white;padding:16rpx 0}
+.mode{color:#cbdbd7}
+.cinema{position:fixed;top:0;right:0;bottom:0;left:0;border-radius:0;z-index:20;margin:0;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+.cinema video{flex:1;height:0;min-height:0}
+.cinema .tools{height:44px;font-size:14px}
+.cinema .zoom{font-size:14px}
+@media (orientation:landscape){.water{font-size:12px}.reading{padding-left:6vw;padding-right:6vw}.film video{height:70vh}.cinema video{height:0}}

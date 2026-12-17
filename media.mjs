@@ -17,18 +17,19 @@ export function mediaLibrary(db,now=Date.now){
   // A grant does not replace the live membership check on every media request.
   const grants=new Map()
   const lifetime=120_000
-  function authorize(user,session,{cid,lid,version,grant}){
+  function authorize(user,session,{cid,lid,version,grant,action},mini=false){
     requireMedia(!user.teacher&&[cid,lid,version].every(n=>Number.isSafeInteger(n)&&n>0),'无效的查看请求')
     const row=approved.get(user.id,cid,lid,version)
     requireMedia(row,'课程已更新或暂停访问，请重新打开课程',404)
     const time=now()
     for(const [key,record] of grants)if(record.expires<=time)grants.delete(key)
     const old=grants.get(grant)
-    const valid=old&&old.session===session&&old.uid===user.id&&old.cid===cid&&old.lid===lid&&old.version===version
+    const valid=old&&old.mini===mini&&old.session===session&&old.uid===user.id&&old.cid===cid&&old.lid===lid&&old.version===version
+    if(mini&&action==='beat')requireMedia(valid,'观看授权已过期，请重新验证',404)
     if(!valid)grant=randomBytes(24).toString('hex')
     grants.delete(grant)
     if(grants.size>=4096)grants.delete(grants.keys().next().value)
-    grants.set(grant,{session,uid:user.id,cid,lid,version,expires:time+lifetime})
+    grants.set(grant,{mini,session,uid:user.id,cid,lid,version,expires:time+lifetime})
     return {grant,expiresIn:lifetime}
   }
   function save(owner,lessons,files={}){
@@ -59,7 +60,19 @@ export function mediaLibrary(db,now=Date.now){
     }
   }
 
-  function serve(req,res,user,id,grant){
+  // Native WeChat image/video requests cannot set our Authorization header.
+  // Give the renderer a short-lived lesson capability, never a user credential.
+  const active=db.prepare('SELECT uid AS id,hash AS session FROM sessions WHERE hash=? AND uid=? AND expires>?')
+  function serveMini(req,res,grant,id){
+    const ticket=grants.get(grant)
+    const user=ticket?.mini&&active.get(ticket.session,ticket.uid,now())
+    requireMedia(user,'素材不可用',404)
+    return serve(req,res,user,id,grant,true)
+  }
+  function release(session,grant){
+    if(grants.get(grant)?.session===session)grants.delete(grant)
+  }
+  function serve(req,res,user,id,grant,mini=false){
     const file=meta.get(id)
     const deny=()=>requireMedia(false,'素材不可用',404)
     if(!file)deny()
@@ -68,11 +81,12 @@ export function mediaLibrary(db,now=Date.now){
       if(!user.teacher||file.owner!==user.id)deny()
     }else{
       const ticket=grants.get(grant)
-      if(!ticket||user.teacher||ticket.expires<=now()||ticket.uid!==user.id||ticket.session!==user.session)deny()
+      if(!ticket||ticket.mini!==mini||user.teacher||ticket.expires<=now()||ticket.uid!==user.id||ticket.session!==user.session)deny()
       const kind=file.mime.startsWith('image/')?'image':'video'
       // Deny address-bar, frame, save-link, cross-origin and script fetches.
       const site=req.headers['sec-fetch-site']
-      if(req.headers['sec-fetch-dest']!==kind||site!=='same-origin'||req.headers['sec-fetch-mode']==='navigate')deny()
+      if(mini&&(req.headers['sec-fetch-mode']==='navigate'||['document','iframe','frame','object','embed'].includes(req.headers['sec-fetch-dest'])))deny()
+      if(!mini&&(req.headers['sec-fetch-dest']!==kind||site!=='same-origin'||req.headers['sec-fetch-mode']==='navigate'))deny()
       const row=approved.get(user.id,ticket.cid,ticket.lid,ticket.version)
       if(!row||row.owner!==file.owner||mediaRefs([row]).get(id)!==kind)deny()
     }
@@ -98,9 +112,10 @@ export function mediaLibrary(db,now=Date.now){
     res.setHeader('Content-Type',file.mime)
     res.setHeader('Content-Length',last-first+1)
     res.setHeader('Accept-Ranges','bytes')
-    res.setHeader('Cross-Origin-Resource-Policy','same-origin')
+    // Native components render from the WeChat origin, not the classroom host.
+    if(!mini)res.setHeader('Cross-Origin-Resource-Policy','same-origin')
     if(req.method==='HEAD')return res.end()
     res.end(db.prepare('SELECT substr(data,?,?) part FROM clips WHERE id=?').get(first+1,last-first+1,id).part)
   }
-  return {save,serve,authorize}
+  return {save,serve,authorize,serveMini,release}
 }

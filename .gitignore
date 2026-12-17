@@ -6,3 +6,7 @@ node_modules/
 test-db-*/
 Offline.html
 .DS_Store
+dist/
+wechat/project.private.config.json
+*.key
+*.pem
