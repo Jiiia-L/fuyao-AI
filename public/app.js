@@ -18,12 +18,12 @@ const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[k]}"
 const brand=`<strong class="brand">${icon('logo')}扶摇课堂</strong>`
 const btn=(label,cmd,cls='plain')=>`<button type="button" class="${cls}" data-cmd="${cmd}">${label}</button>`
 const empty=s=>`<p class="empty">${s}</p>`
-const badge=s=>`<span class="tag ${s==='需修改'?'warn':''}">${s}</span>`
+const badge=s=>`<span class="tag">${esc(s)}</span>`
 const input=(label,key,max,value='',rows=0,min=1)=>`<label>${label}${rows?`<textarea rows="${rows}"`:`<input type="${key==='password'?'password':'text'}" value="${esc(value)}"`} name="${key}" maxlength="${max}" minlength="${min}" ${min?'required':''}>${rows?esc(value)+'</textarea>':''}</label>`
 const submit=label=>`<button class="primary">${label}</button>`
 const form=(action,fields,label)=>`<form data-action="${action}">${fields}${submit(label)}</form>`
 const heading=(name,action='')=>`<div class="between"><h2>${name}</h2>${action}</div>`
-let user,courses,historyRows,demo,timer,busy=false,register=false
+let user,courses,demo,timer,busy=false,register=false
 function flash(s) {
   clearTimeout(timer)
   const box=dialog.open?dialog.querySelector('output'):toast
@@ -75,39 +75,24 @@ function recent(c){
 }
 function next(c){
   const saved=recent(c)
-  return c.lessons.find(l=>l.id===saved?.id)||c.lessons.find(l=>!l.done)||c.lessons.find(l=>l.state==='需修改')||c.lessons.find(pendingWork)||c.lessons[0]
+  return c.lessons.find(l=>l.id===saved?.id)||c.lessons.find(l=>!l.done)||c.lessons[0]
 }
-function pendingWork(l){return l.task&&(!l.state||l.state==='需修改')}
 const openLesson=(c,l)=>'go course/'+c.id+'/'+l.id
 const sectionLink=c=>'go course/'+c.id
 const writeLink=c=>'go write/'+c.id
-function assignments(){
-  return courses.flatMap(c=>(user.teacher?c.inbox:c.lessons.filter(l=>l.task)).map(l=>({c,l})))
-    .sort((a,b)=>user.teacher?
-      Number(b.l.state==='待批改')-Number(a.l.state==='待批改')||b.l.updated-a.l.updated :
-      Number(!!b.l.sent)-Number(!!a.l.sent)||Number(b.l.state==='需修改')-Number(a.l.state==='需修改')||
-      Number(!!b.l.done)-Number(!!a.l.done)||Number(!!a.l.state)-Number(!!b.l.state)||(b.l.updated||0)-(a.l.updated||0))
-}
-function taskList(items) {
-  return items.map(({c,l})=>btn(`<div class="grow">
-    <small>${esc(c.title)}${user.teacher?' · '+esc(l.name):l.sent?' · 老师提醒':''}</small>
-    <b>${esc(l.title)}</b></div>${badge(l.state||(l.done?'待提交':'未学到'))}`,
-    user.teacher?`review ${c.id} ${l.lid} ${l.uid}`:openLesson(c,l),'item')).join('')||empty('暂无匹配的作业')
-}
 function courseState(c){
   return c.live?'已发布':c.lessons.length?'已暂停':'草稿'
 }
 function courseFinished(c){
-  return count(c)===c.lessons.length&&c.lessons.every(l=>!l.task||l.state==='已通过')
+  return c.lessons.length>0&&count(c)===c.lessons.length
 }
 function courseCard(c){
   const teacher=user.teacher
-  const doc=teacher?coursePlan(c):c
+  const doc=teacher&&!c.live?coursePlan(c):c
   const n=doc.lessons.length
   const viewed=count(c)
-  const pending=c.inbox?.filter(x=>x.state==='待批改').length
   const goTo=teacher&&!c.lessons.length?writeLink(c):sectionLink(c)
-  const note=teacher?[n+' 节',c.students.length+' 名学员',pending?pending+' 份待批改':''].filter(Boolean).join(' · '):
+  const note=teacher?n+' 节 · '+c.students.length+' 名学员':
     esc(c.name)+' · '+(courseFinished(c)?'已结课':'已学 '+viewed+' / '+n+' 节')
   const label=teacher?badge(c.draft&&c.live?'有更新草稿':courseState(c)):
     `<progress max="${n}" value="${viewed}" aria-label="已学课节"></progress>`
@@ -119,68 +104,38 @@ function courseCard(c){
   </section>`
 }
 function home(){
-  const tasks=assignments()
   const teacher=user.teacher
-  const pending=tasks.filter(({l})=>teacher?l.state==='待批改':pendingWork(l)&&(l.done||l.sent))
-  const active=teacher?[]:courses.filter(c=>c.lessons.some(l=>!l.done||pendingWork(l)))
+  const active=teacher?[]:courses.filter(c=>c.lessons.some(l=>!l.done))
   const latest=c=>Math.max(recent(c)?.time||0,...c.lessons.map(l=>l.done||0))
-  const urgent=pending.find(({l})=>l.sent||l.state==='需修改')
-  const focus=teacher?null:urgent?.c||active.sort((a,b)=>latest(b)-latest(a))[0]
-  const lesson=focus&&(urgent?.l||next(focus))
+  const focus=active.sort((a,b)=>latest(b)-latest(a))[0]
+  const lesson=focus&&next(focus)
   const recovered=teacher&&readStudioCache(null)
   const banner=teacher?(recovered?`<div class="resume"><b>${esc(recovered.doc.title||'未命名课程')} · 暂存中</b>
     ${btn('继续编辑','go write','outline')}</div>`:''):focus?
-    `<div class="hero"><div class="heroText"><strong>${icon('book')} ${lesson.state==='需修改'?'老师已反馈':'接着学'}</strong>
+    `<div class="hero"><div class="heroText"><strong>${icon('book')} ${count(focus)?'接着学':'开始学习'}</strong>
      <h1>${esc(focus.title)}</h1><p>${focus.lessons.length>1?'第 '+(focus.lessons.indexOf(lesson)+1)+' 节 · '+esc(lesson.title):'来自 '+esc(focus.name)}</p>
-     ${btn((lesson.state==='需修改'?'修改作业':lesson.done&&pendingWork(lesson)?'去交作业':count(focus)?'继续学习':'开始学习')+icon('arrow'),openLesson(focus,lesson),'primary')}</div></div>`:''
+     ${btn((count(focus)?'继续学习':'进入课程')+icon('arrow'),openLesson(focus,lesson),'primary')}</div></div>`:''
   const create=teacher?btn(icon('plus')+'新建课程','new','primary'):btn(icon('plus')+'加入课程','join','outline')
   const rows=courses.map(courseCard).join('')
   const blank=teacher?'写一段内容或粘贴一个链接，即可发布第一门课。':'请使用老师发来的邀请码加入课程。'
   const storageNote=offline?`<small>${tabStorage?'离线体验只在此标签页暂存，关闭前请下载草稿或学员版。':'浏览器未能暂存，刷新前请下载草稿或学员版。'}</small>`:''
   return `${storageNote}${banner}<div class="line course-heading"><div><h1>我的课程</h1>
     <small>${teacher?courses.filter(c=>c.live).length+' 门已发布 · '+courses.filter(c=>!!c.draft||!c.lessons.length).length+' 门草稿':courses.length+' 门课程'}</small></div>${create}</div>
-    <div class="dashboard ${pending.length?'with-inbox':''}"><div class="list">${rows||'<section class="zero">'+icon('book')+'<p>'+blank+'</p></section>'}</div>
-    ${pending.length?`<section class="inbox">${heading((teacher?'待批改':'我的待办')+' · '+pending.length,btn('全部','go tasks'))}${taskList(pending.slice(0,4))}</section>`:''}</div>`
-}
-const stamp=t=>t?new Date(t).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):''
-
-function tasksView(){
-  const queue=assignments()
-  const states=user.teacher?['待批改','需修改','已通过']:['待提交','需修改','待批改','已通过','未学到']
-  const controls=['全部',...states].map(state=>{
-    const n=queue.filter(x=>matches(x.l,state)).length
-    return btn(state+' '+n,'filter '+state,filter===state?'chip chosen':'chip')
-  }).join('')
-  return heading(user.teacher?'作业批改':'我的作业',btn('刷新','refresh','outline'))+
-    `<div class="tools"><div class="row">${controls}</div><input type="search" id="query" aria-label="搜索作业" placeholder="搜索课程、课节或姓名" value="${esc(query)}"></div>
-    <section id="queue">${queueView(queue)}</section>`
-}
-let filter='全部',query='',pageNo=0
-function matches(l,state) {
-  return state==='全部'||(l.state||(l.done?'待提交':'未学到'))===state
-}
-function queueView(queue=assignments()){
-  const found=queue.filter(({c,l})=>matches(l,filter)&&[c.title,l.title,l.name,l.login].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-  const pages=Math.ceil(found.length/12)
-  pageNo=Math.min(pageNo,Math.max(0,pages-1))
-  return taskList(found.slice(pageNo*12,pageNo*12+12))+(pages>1?`<div class="pager">${pageNo?btn('上一页','page -1'):''} ${pageNo+1} / ${pages} ${pageNo+1<pages?btn('下一页','page 1'):''}</div>`:'')
+    <div class="dashboard"><div class="list">${rows||'<section class="zero">'+icon('book')+'<p>'+blank+'</p></section>'}</div>
+    </div>`
 }
 function roster(c){
-  const tasks=c.lessons.filter(l=>l.task)
-  const map=new Map(c.inbox.map(w=>[w.uid+'-'+w.lid,w]))
-  const visits=new Map(c.progress.map(p=>[p.uid+'-'+p.lid,p.updated]))
+  const visits=new Set(c.progress.map(p=>p.uid+'-'+p.lid))
   return c.students.map(s=>{
-    const status=l=>map.get(s.id+'-'+l.id)?.state||(visits.has(s.id+'-'+l.id)?'待提交':'未学到')
-    const missing=tasks.filter(l=>['需修改','待提交'].includes(status(l)))
-    const passed=tasks.filter(l=>status(l)==='已通过').length
-    const done=c.lessons.filter(l=>visits.has(s.id+'-'+l.id)).length
-    const progress=done===c.lessons.length&&passed===tasks.length?'已结课':missing.length?'待跟进':done===c.lessons.length?'待批改':'学习中'
-    return {...s,done,passed,missing,progress,status,seen:l=>visits.has(s.id+'-'+l.id)}
+    const seen=l=>visits.has(s.id+'-'+l.id)
+    const done=c.lessons.filter(seen).length
+    const progress=!done?'未开始':done===c.lessons.length?'已结课':'学习中'
+    return {...s,done,progress,seen}
   })
 }
 function exportSheet(c){
-  const rows=[['姓名','账号','访问','学习状态','已学课节','总课节','作业通过','作业总数',...c.lessons.map(l=>l.title)]]
-  for(const s of roster(c)) rows.push([s.name,s.login,s.blocked?'暂停':'正常',s.progress,s.done,c.lessons.length,s.passed,c.lessons.filter(l=>l.task).length,...c.lessons.map(l=>l.task?s.status(l):s.seen(l)?'已学':'未学')])
+  const rows=[['姓名','账号','访问','学习状态','已学课节','总课节',...c.lessons.map(l=>l.title)]]
+  for(const s of roster(c))rows.push([s.name,s.login,s.blocked?'暂停':'正常',s.progress,s.done,c.lessons.length,...c.lessons.map(l=>s.seen(l)?'已学':'未学')])
   return '\ufeff'+rows.map(row=>row.map(v=>{
     const text=String(v).replace(/[\r\n\t]/g,' ')
     return '"'+(/^[\s\u0000-\u001f]*[=+@-]/.test(text)?"'":'')+text.replaceAll('"','""')+'"'
@@ -188,21 +143,14 @@ function exportSheet(c){
 }
 function people(c){
   const students=roster(c)
-  const tasks=c.lessons.filter(l=>l.task)
+  const finished=students.filter(s=>s.done===c.lessons.length&&s.done>0).length
   const rows=students.map(s=>`<div class="person">
     <div class="between"><b>${esc(s.name)} · ${esc(s.login)}</b>${badge(s.blocked?'访问已暂停':s.progress)}</div>
-    <small>已学 ${s.done} / ${c.lessons.length} 节${tasks.length?'　作业通过 '+s.passed+' / '+tasks.length:''}</small>
-    ${s.missing.length?'<p>待跟进 · '+s.missing.map(l=>esc(l.title)+'（'+s.status(l)+'）').join('、')+'</p>':''}
+    <small>已学 ${s.done} / ${c.lessons.length} 节</small>
+    <progress value="${s.done}" max="${c.lessons.length}" aria-label="${esc(s.name)}的学习进度"></progress>
     <div class="row">${btn('查看明细','student '+c.id+' '+s.id)}${btn(s.blocked?'恢复访问':'暂停访问','access '+c.id+' '+s.id)}</div></div>`).join('')
-  const pending=tasks.map(l=>{
-    const active=students.filter(s=>!s.blocked && s.missing.includes(l))
-    if(!active.length) return ''
-    return `<div class="person"><b>${esc(l.title)}</b><small>${esc(active.map(s=>s.name).join('、'))}</small>
-      ${c.live?btn('提醒 '+active.length+' 人','remind '+c.id+' '+l.id,'outline'):''}</div>`
-  }).join('')
-  return `<div class="grid roster"><div>${heading('学员进度 · '+students.length,students.length?btn('导出 CSV','csv '+c.id,'outline'):'')}
-  <section>${rows||empty('在分享课程中复制邀请码发给学员')}</section></div><div>${heading('待跟进作业')}<small>仅列出已学未交和老师退回的作业。</small><section>${pending||empty('暂无需要跟进的作业')}</section>
-  ${heading('已提交作业')}<section>${taskList(assignments().filter(x=>x.c===c))}</section></div></div>`
+  return `<div class="roster">${heading('学员进度 · '+finished+' / '+students.length+' 人已结课',students.length?btn('导出 CSV','csv '+c.id,'outline'):'')}
+    <section>${rows||empty('在分享课程中复制邀请码发给学员')}</section></div>`
 }
 function manage(c){
   const peoplePage=location.hash.endsWith('/people')
@@ -211,72 +159,54 @@ function manage(c){
     ${c.live?btn('分享课程','share '+c.id,'primary'):btn('恢复发布','publish '+c.id,'primary')}</div></div>
     <div class="line">
       <div class="row">${btn('课程内容',sectionLink(c),peoplePage?'chip':'chip chosen')}
-      ${btn('学员与作业 · '+c.students.length,sectionLink(c)+'/people',peoplePage?'chip chosen':'chip')}</div>
+      ${btn('学员进度 · '+c.students.length,sectionLink(c)+'/people',peoplePage?'chip chosen':'chip')}</div>
       ${btn('管理','settings '+c.id,'plain')}
     </div>`
   if(peoplePage)return toolbar+people(c)
   const totals=new Map()
   for(const p of c.progress)totals.set(p.lid,(totals.get(p.lid)||0)+1)
-  const pending=assignments().filter(x=>x.c===c&&x.l.state==='待批改')
   return toolbar+`
     ${c.draft?`<div class="resume">未发布的修改仅教师可见。${btn('查看草稿',writeLink(c),'outline')}</div>`:''}
     ${announcement(c)}
-    <div class="dashboard ${pending.length?'with-inbox':''}"><section>
+    <div class="dashboard"><section>
     ${c.lessons.map((l,i)=>btn(`<span class="idx">${String(i+1).padStart(2,'0')}</span>
-      <div class="grow"><b>${esc(l.title)}</b><small>${[isVideo(l.resource)?'视频':l.resource?'资料':'阅读',l.task?'含作业':'',(totals.get(l.id)||0)+' 人学完'].filter(Boolean).join(' · ')}</small></div>${icon('next')}`,'inspect '+c.id+' '+l.id,'item')).join('')}
-    </section>${pending.length?`<section class="inbox">${heading('待批改',btn('全部作业','go tasks'))}${taskList(pending.slice(0,5))}</section>`:''}</div>`
+      <div class="grow"><b>${esc(l.title)}</b><small>${[isVideo(l.resource)?'视频':l.resource?'资料':'阅读',(totals.get(l.id)||0)+' 人学完'].filter(Boolean).join(' · ')}</small></div>${icon('next')}`,'inspect '+c.id+' '+l.id,'item')).join('')}
+    </section></div>`
 }
 function sharePanel(c,success=false){
   if(!c?.live)throw Error('课程尚未发布')
   const local=offline||['localhost','127.0.0.1','[::1]'].includes(location.hostname)
-  const other=local?'只适用于同一课堂，在其他电脑上请使用学员版。':'学员可用邀请码加入，作业和学习进度会同步。'
+  const other=local?'只适用于同一课堂，在其他电脑上请使用学员版。':'学员可用邀请码加入，学习进度会同步。'
   const invite=`<div class="invite"><b>${offline?'在本页模拟入课':'课堂邀请码'}</b>
     <div class="line"><code>${esc(c.code)}</code>${btn('复制','copy '+c.id,'outline')}</div>
     ${local?'':btn('复制邀请链接','invite '+c.id,'outline')}
     ${demo?btn('切换到学员并进入此课','try '+c.id,'outline'):''}<small>${other}</small></div>`
   const portable=`<div class="invite"><b>直接发给学员</b><p>下载后把 HTML 文件发给学员，浏览器打开即可。仅含已发布内容，外部资料需要联网。下次可用「导入讲义」重新编辑。</p>
-    <small>进度和作业不会同步，文件发出后不能撤回。${c.lessons.some(l=>l.task)?'学员可下载回答并交给你。':''}</small>
+    <small>学习进度不会同步，文件发出后不能撤回。</small>
     ${btn('下载学员版','download '+c.id,local?'primary':'outline')}</div>`
   modal(success?'课程已发布':'分享课程',`<p>${esc(c.title)} · ${c.lessons.length} 节</p>${local?portable+invite:invite+portable}`)
 }
 
-function previousReviews(lid,uid,revision) {
-  return historyRows.filter(r=>r.lid===lid && r.uid===uid && r.revision<revision)
-    .map(r=>`<details><summary>第 ${r.revision} 次提交 · ${r.state}</summary><article>${esc(r.answer)}</article><aside>${esc(r.feedback)}</aside></details>`).join('')
-}
 const draftStore=()=>offline?tabDrafts:localStorage
 const draftPrefix=()=>['fuyao',demo?'demo':'live',user.id,''].join('-')
-const draftKey=(l,revision)=>draftPrefix()+[l.cid,l.id,revision||0,l.task].join('-')
-function draft(l){
-  try {return draftStore().getItem(draftKey(l,l.revision))??l.answer}
-  catch {return l.answer}
-}
 function study(c,l){
   if(!l.done){
     try{draftStore().setItem(draftPrefix()+'visit-'+c.id,JSON.stringify({id:l.id,time:Date.now()}))}catch{}
   }
-  const editable=!l.state||l.state==='需修改'
   const index=c.lessons.indexOf(l)
   const following=c.lessons.slice(index+1).find(x=>!x.done)||c.lessons.find(x=>!x.done&&x!==l)||c.lessons[index+1]
   const multi=c.lessons.length>1
-  const remaining=c.lessons.filter(pendingWork).length
-  const caption=courseFinished(c)?'已结课':count(c)<c.lessons.length?'已学 '+count(c)+' / '+c.lessons.length+' 节':remaining?'已学完 · '+remaining+' 份作业待处理':'已学完 · 等待批改'
+  const caption=courseFinished(c)?'已结课':'已学 '+count(c)+' / '+c.lessons.length+' 节'
   const directory=multi?`<aside class="outline-panel"><h2>${esc(c.title)}</h2><p>${caption}</p>
-    ${c.lessons.map((x,i)=>btn(`<span>${x.done?icon('check'):String(i+1).padStart(2,'0')}</span><span>${esc(x.title)}${x.state==='需修改'?'<small>需修改</small>':''}</span>`,openLesson(c,x),x===l?'selected outline-entry':'outline-entry')).join('')}</aside>`:''
-  const homework=!l.task?'':`<hr>${heading('课后作业',badge(l.state||'待提交'))}
-    ${l.sent?'<small>老师提醒你完成这份作业</small>':''}
-    <article>${esc(l.task)}</article>
-    ${l.feedback?`<aside>${l.state==='待批改'?'上次反馈':'教师反馈'}<article>${esc(l.feedback)}</article></aside>`:''}
-    ${editable?form('submit '+c.id+' '+l.id,input('我的答案','answer',6000,draft(l),5)+"<small id='saved'>"+(draft(l)!==l.answer?'已恢复草稿':'')+"</small>",l.state?'重新提交':'提交作业'):'<small>我的提交</small><article>'+esc(l.answer)+'</article>'}
-    ${previousReviews(l.id,user.id,l.revision)}`
+    ${c.lessons.map((x,i)=>btn(`<span>${x.done?icon('check'):String(i+1).padStart(2,'0')}</span><span>${esc(x.title)}</span>`,openLesson(c,x),x===l?'selected outline-entry':'outline-entry')).join('')}</aside>`:''
   const proceed=following?'下一节 '+icon('arrow'):'返回学习中心'
   return `<div class="reader-layout ${multi?'':'solo'}">${directory}
     <section class="reading"><small>${multi?'第 '+(index+1)+' 节 · '+(l.done?'已学完':'学习中'):esc(c.name)+' · '+caption}</small>
     <h1>${esc(multi?l.title:c.title)}</h1>${!multi&&l.title!==c.title?'<h2>'+esc(l.title)+'</h2>':''}
-    ${announcement(c)}${lessonContent(l)}${homework}
+    ${announcement(c)}${lessonContent(l)}
     <div class="line advance">${index?btn('上一节',openLesson(c,c.lessons[index-1])):'<span></span>'}
-    ${!l.done?btn(following?'学完，下一节 →':'标记为已学完','done '+c.id+' '+l.id,l.task?'outline':'primary'):btn(proceed,following?openLesson(c,following):'go home','outline')}</div>
-    ${l.task&&editable?'<small>学习进度与作业分开记录，稍后可在「我的作业」提交。</small>':''}</section></div>`
+    ${!l.done?btn(following?'学完，下一节 →':'标记为已学完','done '+c.id+' '+l.id,'primary'):btn(proceed,following?openLesson(c,following):'go home','outline')}</div>
+    </section></div>`
 }
 let studio=null
 const studioKey=cid=>draftPrefix()+'author-'+(cid||'new')
@@ -310,7 +240,7 @@ function showEditor(course){
 }
 function isSplittable(){
   const rows=studio.doc.lessons
-  return rows.length===1&&rows[0].id<0&&!rows[0].task&&!rows[0].resource&&!rows[0].title&&
+  return rows.length===1&&rows[0].id<0&&!rows[0].resource&&!rows[0].title&&
     (/^(?:##\s+\S|---\s*$)/m.test(rows[0].body)||(rows[0].body.match(/^(?:#\s+|第[一二三四五六七八九十百零〇两0-9]+[讲课节][\s.：:、｜|·-]+)/gm)||[]).length>1)
 }
 function updateSplit(){
@@ -355,7 +285,7 @@ async function studioAction(op,at,fields){
       <label class="file-pick">选择讲义<input type="file" id="handout" accept=".txt,.md,.markdown,.html,.htm,.json"></label>
       <form data-action="studio import"><textarea name="text" rows="8" required aria-label="讲义正文" placeholder="# 课程名&#10;## 第一节&#10;课程内容&#10;## 第二节&#10;课程内容"></textarea>
       <input name="filename" type="hidden">
-      ${submit(studio.doc.lessons.length>1||row.body||row.title||row.resource||row.task?'追加到课程':'导入课程')}</form>`)
+      ${submit(studio.doc.lessons.length>1||row.body||row.title||row.resource?'追加到课程':'导入课程')}</form>`)
     const n=appendHandout(studio,fields.text,fields.filename)
     dialog.close()
     flash('已导入 '+n+' 节')
@@ -376,7 +306,7 @@ async function studioAction(op,at,fields){
     studio=null
     dialog.close()
     return load()
-  }else if(['task','resource','notice'].includes(op)){
+  }else if(['resource','notice'].includes(op)){
     if(op==='notice')studio.showNotice=true
     else (studio.optional[row.id]??={})[op]=true
   }else if(op==='preview'){
@@ -419,7 +349,7 @@ async function studioAction(op,at,fields){
   storeStudio()
   await render()
   if(['add','preview','select','import','split'].includes(op))window.scrollTo(0,0)
-  const focusKey=op==='add'?'title':['task','resource','notice'].includes(op)?op:null
+  const focusKey=op==='add'?'title':['resource','notice'].includes(op)?op:null
   if(focusKey)document.querySelector('[data-write="'+focusKey+'"]')?.focus?.()
 }
 function downloadFile(name,content,type){
@@ -436,7 +366,7 @@ function safeFilename(title) {
   return Array.from(title.replace(/[\\/:*?"<>|\x00-\x1f]/g,'-')).slice(0,45).join('')
 }
 async function render(){
-  const turn=++navigation
+  ++navigation
   if(!user){studio=null;app.innerHTML=auth();return}
   const [page,id,lid]=location.hash.slice(1).split('/')
   const c=courses.find(x=>x.id===Number(id))
@@ -448,23 +378,14 @@ async function render(){
   }
   studio=null
   let content
-  if(page==='tasks')content=tasksView()
-  else if(page==='course'&&c){
+  if(page==='course'&&c){
     const lesson=c.lessons.find(x=>x.id===Number(lid))||next(c)
-    if(!teacher&&lesson?.state){
-      app.innerHTML='<main>'+empty('正在读取作业…')+'</main>'
-      const detail=await api('detail',{lid:lesson.id})
-      if(turn!==navigation)return
-      historyRows=detail.history
-      Object.assign(lesson,detail.work)
-    }else historyRows=[]
     content=btn(icon('back')+' 我的课程','go home','return')+(teacher?manage(c):study(c,lesson))
   }else content=home()
   const identity=demo&&[1,2].includes(user.id)?
     btn(teacher?'切换学员':'切换教师',teacher?'demo':'demo 1','switch'):''
   app.innerHTML=`<header><nav>${brand}<div class="tabs">
-    ${btn(teacher?'教学工作台':'学习中心','go home',page==='tasks'?'':'active')}
-    ${btn(teacher?'作业批改':'我的作业','go tasks',page==='tasks'?'active':'')}</div>
+    ${btn(teacher?'教学工作台':'学习中心','go home','active')}</div>
     <div class="row account">${identity}<span class="avatar">${esc([...user.name][0])}</span><span class="name">${esc(user.name)}</span>${offline?'':btn('退出','logout')}</div>
     </nav></header><main>${content}</main>`
   if(page==='join'&&invitation()){
@@ -491,11 +412,10 @@ function go(route) {
   return render()
 }
 async function execute(command,fields) {
-  const [action,a,b,d]=command.split(' ')
-  const cid=Number(a), lid=Number(b), uid=Number(d)
+  const [action,a,b]=command.split(' ')
+  const cid=Number(a), lid=Number(b)
   const c=courses?.find(x=>x.id===cid)
   const l=c?.lessons.find(x=>x.id===lid)
-  const w=c?.inbox?.find(x=>x.lid===lid && x.uid===uid)
   const person=c?.students?.find(s=>s.id===lid)
   if(action==='close') return dialog.close()
   if(action==='logout'&&!fields){
@@ -504,12 +424,10 @@ async function execute(command,fields) {
         return modal('仍有暂存的课程',form('logout','退出将清除此浏览器中尚未存为草稿的修改。若要保留，请先回编辑页存草稿。','清除暂存并退出'))
     }catch{}
   }
-  if(action==='go'){dialog.close();filter='全部';query='';pageNo=0;return go(a)}
+  if(action==='go'){dialog.close();return go(a)}
   if(action==='auth'){ register=!register;return render() }
   if(action==='reload'){dialog.close();return load()}
   if(action==='refresh') return load()
-  if(action==='filter'){filter=a;pageNo=0;return render()}
-  if(action==='page'){pageNo+=cid;return render()}
   if(action==='studio')return studioAction(a,b,fields)
   if(action==='new'){
     if(readStudioCache(null)){
@@ -523,7 +441,7 @@ async function execute(command,fields) {
     downloadFile(safeFilename(c.title)+'-学员版.html',learnerFile(c),'text/html;charset=utf-8')
     return flash('已生成学员版，请将下载的文件发给学员')
   }
-  if(action==='inspect')return modal(esc(l.title),lessonContent(l)+(l.task?'<aside><b>课后作业</b><div>'+esc(l.task)+'</div></aside>':''))
+  if(action==='inspect')return modal(esc(l.title),lessonContent(l))
   if(action==='settings')return modal('管理课程',`<div class="stack">
      ${btn('复制为新课','duplicate '+cid,'outline')}
      ${btn('重置邀请码','rotate '+cid,'outline')}
@@ -558,23 +476,12 @@ async function execute(command,fields) {
     const confirm=(title,body,label)=>modal(title,form(command,body,label))
     if(action==='join') return confirm('加入课程',input('课程邀请码','code',20),'加入课程')
     if(action==='rotate') return confirm('重置邀请码','原邀请码将失效，已加入的学员不受影响。','确认重置')
-    if(action==='publish' && c.live) return confirm('暂停发布','暂停期间学员无法查看或提交作业，已有记录会保留。','确认暂停')
+    if(action==='publish' && c.live) return confirm('暂停发布','暂停期间学员无法查看课程，已有学习进度会保留。','确认暂停')
     if(action==='discard')return confirm('放弃未发布的全部修改','放弃后无法找回，已发布内容不变。','确认放弃')
     if(action==='access')return confirm(person.blocked?'恢复访问':'暂停访问',esc(person.name)+' · '+esc(person.login)+'。保留已有记录。暂停后该账号无法通过邀请码重新加入。','确认')
-    if(action==='remind')return confirm('站内作业提醒','仅提醒已学完这节课且未提交或需修改的学员。学员在下次加载学习中心时看到提示，每份作业每人 24 小时内最多一次。','发送站内提醒')
     if(action==='student'){
       const s=roster(c).find(x=>x.id===person.id)
-      return modal(esc(s.name)+' · 学习明细',c.lessons.map(x=>`<p>${esc(x.title)}　${badge(x.task?s.status(x):s.seen(x)?'已学':'未学')}</p>`).join(''))
-    }
-    if(action==='review'){
-      const {work,history}=await api('detail',{lid,uid})
-      if(!work||work.revision!==w.revision||work.state!==w.state){await load();return flash('提交已更新，请重新打开')}
-      historyRows=history
-      return modal(esc(w.title),`<p>${esc(w.name)} · ${esc(w.login)} · 第 ${w.revision} 次提交</p><small>${stamp(w.submitted)}</small>
-      <aside>${esc(l.task)}</aside><article>${esc(work.answer)}</article>
-      ${work.feedback?'<small>教师反馈</small><article>'+esc(work.feedback)+'</article>':''}
-      ${previousReviews(w.lid,w.uid,w.revision)}
-      ${w.state==='待批改'?form(command,input('批改反馈','feedback',3000,'',4)+'<label>结果<select name="state"><option>已通过</option><option>需修改</option></select></label>','发送反馈'):badge(w.state)}`)
+      return modal(esc(s.name)+' · 学习明细',c.lessons.map(x=>`<p>${esc(x.title)}　${badge(s.seen(x)?'已学':'未学')}</p>`).join(''))
     }
   }
   const payload={...fields}
@@ -582,13 +489,11 @@ async function execute(command,fields) {
   if(c&&!['login','demo','logout','register'].includes(action)) Object.assign(payload,{cid,version:c.version})
   if(action==='discard')payload.edit=c.edit
   if(action==='access') Object.assign(payload,{uid:person.id,blocked:!person.blocked})
-  if(['review','submit','done','remind'].includes(action)) Object.assign(payload,{lid,revision:l.revision||0})
-  if(w) Object.assign(payload,{uid,revision:w.revision})
+  if(action==='done')payload.lid=lid
   const invited=invitation()
   const result=await api(action,payload)
   if(action==='discard'){clearStudio(c.id);studio=null;setPage('course/'+cid,true)}
   try {
-    if(action==='submit') draftStore().removeItem(draftKey(l,l.revision))
     if(action==='logout'){
       const store=offline?tabDrafts.values:draftStore()
       for(const k of Object.keys(store))if(k.startsWith(draftPrefix()))draftStore().removeItem(k)
@@ -599,7 +504,6 @@ async function execute(command,fields) {
   if(result.id){setPage('course/'+result.id);window.scrollTo(0,0)}
   if(['login','logout','register','demo'].includes(action)){
     setPage(invited&&action==='login'?'join/'+invited:'home',true)
-    filter='全部';query='';pageNo=0
   }
   if(action==='done'){
     const remaining=c.lessons.filter(x=>x.id!==lid&&!x.done)
@@ -610,9 +514,7 @@ async function execute(command,fields) {
     }
   }
   await load()
-  if(action==='remind')flash(result.count?'已提醒 '+result.count+' 人':'暂无可提醒对象，或已在 24 小时内提醒过')
-  else if(action==='submit')flash('作业已提交')
-  else if(action==='done')flash('已记录学习进度')
+  if(action==='done')flash('已记录学习进度')
   else if(!['logout','login','demo'].includes(action)) flash('已保存')
 }
 
@@ -652,15 +554,6 @@ document.addEventListener('change',async e=>{
 })
 document.addEventListener('input',e=>{
   if(e.target.dataset?.write&&studio)return typeInEditor(e.target.dataset.write,e.target.value)
-  if(e.target.id==='query'){query=e.target.value;pageNo=0;document.querySelector('#queue').innerHTML=queueView();return}
-  if(e.target.name!=='answer') return
-  const [,cid,lid]=e.target.form.dataset.action.split(' ').map(Number)
-  const l=courses.find(x=>x.id===cid).lessons.find(x=>x.id===lid)
-  const note=document.querySelector('#saved')
-  try {
-    draftStore().setItem(draftKey(l,l.revision),e.target.value)
-    note.textContent=offline?'草稿暂存在本页':'草稿已保存在此浏览器，退出账号时清除'
-  } catch {note.textContent='浏览器未保存草稿，请保留副本'}
 })
 dialog.addEventListener?.('close',()=>{
   for(const v of dialog.querySelectorAll('video')) v.pause()

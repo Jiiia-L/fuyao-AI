@@ -4,8 +4,8 @@ export function coursePlan(course) {
   return {
     title:source.title,
     notice:source.notice||'',
-    lessons:source.lessons.map(({id,title,body,task,resource})=>
-      ({id,title,body,task:task||'',resource:resource||''}))
+    lessons:source.lessons.map(({id,title,body,resource})=>
+      ({id,title,body,resource:resource||''}))
   }
 }
 
@@ -47,7 +47,6 @@ export function preparePlan(doc,original=[],publish=true) {
     if(l.due)throw Error('课节不设置截止时间，请刷新旧页面')
     const heading=cleanText(l.title??'',80,label+'标题')
     let body=cleanText(l.body??'',20000,label+'正文')
-    const task=cleanText(l.task??'',2000,label+'作业')
     const link=cleanText(l.resource??'',6000,label+'链接')
     let resource=materialUrl(link)
     if(link&&!resource)throw Error(label+'请填写有效的 HTTPS 链接')
@@ -59,7 +58,7 @@ export function preparePlan(doc,original=[],publish=true) {
     if(resource.length>6000)throw Error(label+'链接过长')
     if(publish&&!body&&!resource)throw Error(doc.lessons.length===1?'请粘贴一段内容或一个 HTTPS 链接':label+'缺少内容，请补充或移除空课节')
     const auto=doc.lessons.length===1?title:suggestedTitle({body},i)
-    return {id:l.id,title:heading||(publish?auto:''),body,task,resource}
+    return {id:l.id,title:heading||(publish?auto:''),body,resource}
   })
   if(JSON.stringify(lessons).length>500000)throw Error('课程内容较长，请拆分后再试')
   return {title,notice,lessons}
@@ -75,7 +74,7 @@ export function editPlan(c,b) {
   }else if(b.kind==='lesson'){
     if(b.lid && index<0) throw Error('未找到课节')
     const id=b.lid || Math.min(0,...plan.lessons.map(x=>x.id))-1
-    const item={id,title:b.title,body:b.body,task:b.task,resource:b.resource}
+    const item={id,title:b.title,body:b.body,resource:b.resource}
     if(index<0) plan.lessons.push(item)
     else plan.lessons[index]=item
   }else{
@@ -94,8 +93,8 @@ export function validatePlan(original,plan,used) {
   const byId=new Map(plan.lessons.map(l=>[l.id,l]))
   for(const before of original) {
     const item=byId.get(before.id)
-    if((!item||item.task!==before.task)&&used(before.id))
-      throw Error('「'+before.title+'」已有学习记录，不能删除或换题，请另加课节')
+    if(!item&&used(before.id))
+      throw Error('「'+before.title+'」已有学习记录，不能移除')
   }
 }
 
@@ -123,7 +122,7 @@ export function readHandout(text,filename='') {
   let heading='',body=[],fence=''
   function flush(){
     const content=body.join('\n').trim()
-    if(heading||content)lessons.push({title:heading,body:content,resource:'',task:''})
+    if(heading||content)lessons.push({title:heading,body:content,resource:''})
     body=[];heading=''
   }
   for(const line of lines){

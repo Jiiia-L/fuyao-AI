@@ -31,8 +31,7 @@ h1{font-size:30px;line-height:1.35;margin:12px 0}
 .hero h1{font-size:clamp(28px,3vw,39px);letter-spacing:.5px}
 .hero p{color:#405b50;margin-bottom:24px;font-size:16px}
 h2{font-size:21px;line-height:1.4}
-.grid,.auth{display:grid;grid-template-columns:1.65fr 1fr;gap:28px}
-.grid>*{min-width:0}
+.auth{display:grid;grid-template-columns:1.65fr 1fr;gap:28px}
 .between{margin:25px 0 13px;min-height:42px;flex-wrap:wrap}
 section,dialog{border-radius:16px;background:white;border:1px solid var(--line);box-shadow:0 4px 14px #273c3003;overflow:hidden}
 .item{width:100%;padding:22px;border-radius:0;gap:16px;text-align:left}
@@ -48,7 +47,6 @@ progress{display:block;width:100%;height:6px;border:0;background:#e6ede9;border-
 progress::-webkit-progress-bar{background:#e6ede9}
 progress::-webkit-progress-value{background:var(--green);border-radius:6px}
 .tag,em{font-size:12px;font-style:normal;padding:4px 10px;border-radius:20px;color:var(--green);background:#e5f3ed;white-space:nowrap}
-.warn{background:#fff0da;color:#98520d}
 em{vertical-align:middle}
 .empty{text-align:center;color:var(--muted);padding:46px 20px}
 dialog{padding:26px;width:min(520px,95vw);color:inherit;max-height:92dvh;overflow:auto}
@@ -70,7 +68,7 @@ article,aside{white-space:pre-wrap;font-size:16px;line-height:2;margin:20px 0}
 aside{padding:15px;border-radius:10px}
 .row{flex-wrap:wrap}
 @media(max-width:850px){
-.grid,.auth{grid-template-columns:1fr;gap:10px}
+.auth{grid-template-columns:1fr;gap:10px}
 nav{gap:20px}.name{display:none}.auth{margin:3vh auto}.auth h1{margin:10px 0}
 .hero{background-position:62%;padding:30px}.heroText{width:67%}
 }
@@ -100,9 +98,6 @@ summary{color:var(--green);cursor:pointer}
 .resource small{margin-left:auto;max-width:100%}
 .chip{border:1px solid var(--line);background:white;border-radius:24px;padding:7px 15px}
 .chosen,.chosen:hover{background:var(--green);color:white;border-color:var(--green)}
-.tools,.pager{display:flex;align-items:center;justify-content:space-between;gap:15px;margin:18px 0;flex-wrap:wrap}
-.tools input{width:min(310px,100%);margin:0;font-size:14px}
-.pager{justify-content:center}
 dialog .primary{justify-self:stretch}
 dialog output{display:block;position:sticky;bottom:0;background:white}
 dialog details{border-top:1px solid var(--line);padding-top:12px}
@@ -110,14 +105,12 @@ dialog article,article,aside{overflow-wrap:anywhere}
 .chosen:focus-visible{outline-offset:3px}
 form,label,nav>*{min-width:0}
 @media(max-width:850px){
-.tools .row{gap:8px}
 }
 @media(max-width:620px){
 .person{padding:15px}
 .chip{font-size:13px;padding:8px 11px}
 nav{column-gap:8px}
 .heroText{width:95%}
-.tools input{width:100%}
 dialog{padding:17px}
 .auth .row{gap:8px}
 .auth .row button{flex:1;white-space:nowrap;padding:10px}
@@ -144,7 +137,6 @@ button,.row>*{min-width:0}
 .account{gap:10px}
 .account button{white-space:nowrap}
 .dashboard{display:grid;gap:24px;grid-template-columns:minmax(0,1fr);align-items:start;margin-top:22px}
-.dashboard.with-inbox{grid-template-columns:minmax(0,1.8fr) minmax(290px,1fr)}
 .list,.stack,.demo-choices{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .list section{box-shadow:0 4px 10px #19342804}
 .course-row{gap:0}
@@ -157,11 +149,7 @@ button,.row>*{min-width:0}
 .course-row .grow b{font-size:17px}
 .course-row .tile{flex-shrink:0}
 .course-row .tag{font-size:12px}
-.dashboard:not(.with-inbox) .actions{border-left:1px solid var(--line)}
-.inbox .between{margin:14px 20px 0;border-bottom:1px solid var(--line);padding-bottom:9px}
-.inbox h2{font-size:18px}
-.inbox .item{padding:17px 20px}
-.inbox .item b{font-size:15px}
+.course-row .actions{border-left:1px solid var(--line)}
 .resume,.conflict{padding:15px 21px;background:#e7f1e6;color:#235a44;border-radius:12px;margin:18px 0}
 .zero{text-align:center;padding:55px 20px;color:var(--muted)}
 .zero svg{width:42px;height:42px}
@@ -176,7 +164,7 @@ button,.row>*{min-width:0}
 .invite+.invite{margin-top:0;padding-bottom:0}
 .idx{color:var(--muted);font-variant-numeric:tabular-nums}
 .roster{margin-top:8px}
-.roster>div>small{margin:-8px 0 14px}
+.roster progress{display:block;width:min(320px,100%);margin:8px 0}
 #toast:not(:empty){z-index:20;width:max-content;max-width:92vw;pointer-events:none;text-align:center}
 dialog output:not(:empty){padding-top:10px}
 dialog{max-height:90vh;max-height:90dvh}
@@ -198,7 +186,6 @@ input[type=file]{font-size:14px;border:none;padding-left:0}
 .reading{padding:clamp(22px,4.5vw,52px)}
 .reading h1{margin:10px 0 24px;font-size:clamp(25px,3vw,34px)}
 .reading h2{font-size:21px;margin:0 0 12px}
-.reading form{grid-template-columns:minmax(0,1fr);gap:10px}
 .reading .primary{justify-self:start}
 .prose{font-size:17px;line-height:1.95;color:#293e39;white-space:normal}
 .prose div{white-space:pre-wrap}
@@ -231,7 +218,6 @@ input,textarea{max-width:100%}
 .writing:focus-within{border-color:#9dbeb3}
 .writing textarea[data-write=body]{font-size:17px;line-height:1.95;min-height:200px;display:block;color:#213932;scroll-margin-top:94px}
 .writing>label,.editor-width>label{display:block;margin:19px 0}
-.writing :read-only:not(button):is(input,textarea){background:#f4f5f2}
 .additions{gap:6px 16px;border-top:1px solid var(--line);margin-top:20px;padding-top:8px}
 .additions:empty{display:none}
 .additions button,.append{color:#246659;font-weight:550}
@@ -242,7 +228,6 @@ input,textarea{max-width:100%}
 #splitHint{padding:6px 0}
 .conflict button{display:inline-flex;margin-left:10px}
 @media(max-width:970px){
-  .dashboard.with-inbox{grid-template-columns:1fr}
   .reader-layout:not(.solo),.editor-layout:not(.solo){gap:14px}
   .reading,.writing{padding:24px}
 }

@@ -2,7 +2,7 @@ import { coursePlan, preparePlan, suggestedTitle, readHandout } from './course.m
 import { escapeHTML, lessonContent, announcement } from './reader.mjs'
 
 function blankLesson(id=-1) {
-  return {id,title:'',body:'',resource:'',task:''}
+  return {id,title:'',body:'',resource:''}
 }
 
 function takePlan(course){
@@ -15,7 +15,7 @@ export function beginEditing(course,cache) {
   const current={cid:course?.id,version:course?.version,edit:course?.edit}
   const saved=cache&&cache.cid===current.cid&&Array.isArray(cache.doc?.lessons)&&cache.doc.lessons.length
   const source=saved?cache:current
-  const doc=saved?cache.doc:takePlan(course)
+  const doc=saved?coursePlan(cache.doc):takePlan(course)
   return {
     cid:current.cid,version:source.version,edit:source.edit,doc,
     stale:source.version!==current.version||source.edit!==current.edit,
@@ -38,7 +38,7 @@ export function editorUpdate(state,key,value){
     doc.title=value
   }
   else if(key==='notice')doc.notice=value
-  else if(['title','body','resource','task'].includes(key))doc.lessons[state.index][key]=value
+  else if(['title','body','resource'].includes(key))doc.lessons[state.index][key]=value
   else throw Error('未知字段')
   state.changed=true
   state.request=null
@@ -102,7 +102,7 @@ function editableCopy(doc){
     throw Error('草稿的课节数量无效')
   return {title:field(doc.title),notice:field(doc.notice),
     lessons:doc.lessons.map(l=>({title:field(l?.title),body:field(l.body),
-      resource:field(l.resource),task:field(l.task)}))}
+      resource:field(l.resource)}))}
 }
 export function draftFile(doc){
   const draft=editableCopy(doc)
@@ -121,7 +121,7 @@ export function appendHandout(state,source,filename) {
   const pack=file?parseWorkbook(source):/\.json$/i.test(filename||'')?readDraft(source):readHandout(source,filename)
   const doc=state.doc
   const first=doc.lessons[0]
-  const blank=doc.lessons.length===1&&first.id<0&&![first.title,first.body,first.task,first.resource].some(Boolean)
+  const blank=doc.lessons.length===1&&first.id<0&&![first.title,first.body,first.resource].some(Boolean)
   const before=blank?[]:doc.lessons
   if(before.length+pack.lessons.length>300)throw Error('分节超过 300 节，请拆分讲义')
   const start=nextId(before)
@@ -180,7 +180,6 @@ function previewPage(state) {
     <section class="reading">
       <small>${multi?escapeHTML(plan.title)+' · 第 '+(state.index+1)+' 节':'学员视角'}</small>
       <h1>${escapeHTML(multi?row.title:plan.title)}</h1>${!multi&&row.title!==plan.title?'<h2>'+escapeHTML(row.title)+'</h2>':''}${announcement(plan)}${lessonContent(row)}
-      ${row.task?'<aside><b>课后作业</b><div>'+escapeHTML(row.task)+'</div></aside>':''}
       ${state.index<plan.lessons.length-1?control('下一节 →','select '+(state.index+1),'outline'):''}
     </section></div>`
 }
@@ -213,10 +212,8 @@ export function editorPage(state,course,offline,recoverable=false) {
     ${multi||extra.title||row.title&&row.title!==doc.title?titleField(row.title,'title','本节标题','本节标题（留空时自动生成）'):''}
     <textarea data-write="body" rows="9" aria-label="学习内容" placeholder="在这里写课程内容，或直接粘贴视频、资料的 HTTPS 链接。">${escapeHTML(row.body)}</textarea>
     ${extra.resource||row.resource?`<label>视频或资料链接<input data-write="resource" type="url" value="${escapeHTML(row.resource)}" maxlength="6000" placeholder="https://"></label>`:''}
-    ${extra.task||row.task?`<label>课后作业${fixed?' · 已有学习记录，原题已锁定':''}<textarea data-write="task" rows="3" maxlength="2000" ${fixed?'readonly':''} placeholder="希望学员交回什么？">${escapeHTML(row.task)}</textarea></label>`:''}
     <div class="row additions">
       ${extra.resource||row.resource?'':control('＋ 资料链接','resource')}
-      ${extra.task||row.task||fixed?'':control('＋ 作业','task')}
       ${multi?'':control('＋ 添加一节','add')}
       ${state.showNotice?'':control('＋ 公告','notice')}
     </div>

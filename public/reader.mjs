@@ -59,19 +59,16 @@ export function learnerFile(c) {
   if(!c.live||!c.lessons.length)throw Error('请先发布课程')
   const published={
     title:c.title,notice:c.notice||'',
-    lessons:c.lessons.map(({title,body,resource,task})=>({title,body,resource,task}))
+    lessons:c.lessons.map(({title,body,resource})=>({title,body,resource}))
   }
   const embedded=JSON.stringify(published).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
   const nav=c.lessons.map((l,i)=>`<a href="#unit-${i}"><span>${String(i+1).padStart(2,'0')}</span>${escapeHTML(l.title)}</a>`).join('')
   const sections=c.lessons.map((l,i)=>`<section id="unit-${i}">
     <small>第 ${i+1} 节 / 共 ${c.lessons.length} 节</small><h2>${escapeHTML(l.title)}</h2>
     ${lessonContent({...l,id:i+1})}
-    ${l.task?`<aside><b>课后作业</b><div>${escapeHTML(l.task)}</div>
-      <label>我的回答<textarea maxlength="6000" rows="5" placeholder="回答仅保留在当前页面，请及时下载。"></textarea></label></aside>`:''}
     <footer><label><input type="checkbox"> 已学完</label>
       ${i+1<c.lessons.length?`<a href="#unit-${i+1}">下一节 →</a>`:'<a href="#top">回到开头 ↑</a>'}</footer>
     </section>`).join('')
-  const hasWork=c.lessons.some(l=>l.task)
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
@@ -83,33 +80,20 @@ header{margin:1em 0 2em}small,span{color:#546f67}h1,h2,h3{line-height:1.45}h2{ma
 section,nav{padding:clamp(16px,4vw,42px);background:white;border:1px solid #dee6dd;border-radius:20px;margin:24px 0}
 nav a{display:block;padding:7px 0;border-bottom:1px solid #e6e9e4}span{margin-right:14px}a{color:#066354;text-underline-offset:4px}
 article,aside,pre{white-space:pre-wrap;margin:22px 0}blockquote,aside,pre{background:#edf4eb;border-radius:10px;padding:18px;margin:18px 0}
-.bullet:before{content:'•  '}textarea{display:block;width:100%;font:inherit;border-radius:10px;padding:12px;border:1px solid #abc3ba}
+.bullet:before{content:'•  '}
 video{width:100%;max-height:75vh;background:#132f29;border-radius:12px}footer{display:flex;justify-content:space-between;margin-top:28px}
-button{background:#126153;border:none;padding:12px 20px;border-radius:10px;color:white;cursor:pointer;font-size:16px}input{accent-color:#126153}
+input{accent-color:#126153}
 </style></head><body id="top"><template id="fuyao-v1">${embedded}</template><header><b>扶摇课堂　/　学员版</b>
-<h1>${escapeHTML(c.title)}</h1><p>本文件可独立阅读，外部资料和视频需要联网。进度只在本页有效。${hasWork?'回答不会自动发给老师，关闭前请下载并自行交回。':''}</p>
+<h1>${escapeHTML(c.title)}</h1><p>本文件可独立阅读，外部资料和视频需要联网。进度只在本页有效。</p>
 ${announcement(c)}<output id="count" aria-live="polite"></output></header>
 ${c.lessons.length>1?'<nav>'+nav+'</nav>':''}${sections}
-${hasWork?'<button type="button">下载我的回答</button>':''}\x3cscript>
+\x3cscript>
 const units=Array.from(document.querySelectorAll('section'))
 function progress(){
-  document.getElementById('count').textContent='已学 '+document.querySelectorAll('input:checked').length+' / '+units.length+' 节'
+  const done=document.querySelectorAll('input:checked').length
+  document.getElementById('count').textContent='已学 '+done+' / '+units.length+' 节'+(done===units.length?' · 已结课':'')
 }
 document.addEventListener('change',progress)
 progress()
-const save=document.querySelector('button')
-if(save)save.onclick=()=>{
-  const lines=[document.querySelector('h1').textContent]
-  for(const unit of units){
-    const answer=unit.querySelector('textarea')
-    if(answer)lines.push(unit.querySelector('h2').textContent,unit.querySelector('aside div').textContent,answer.value||'（未填写）')
-  }
-  const a=document.createElement('a')
-  a.download='我的回答.txt'
-  const url=URL.createObjectURL(new Blob([lines.join('\\n\\n')],{type:'text/plain;charset=utf-8'}))
-  a.href=url
-  a.click()
-  setTimeout(()=>URL.revokeObjectURL(url),3000)
-}
 <\/script></body></html>`
 }

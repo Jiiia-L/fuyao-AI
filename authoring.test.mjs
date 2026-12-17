@@ -14,7 +14,7 @@ test('最短路径：两个输入框，不用另填课节名，不要求作业�
   editorUpdate(state,'body','https://example.org/color.mp4?part=1')
   const body=saveCommand(state,'publish',()=> 'test-000000000001')
   assert.equal(body.plan.lessons[0].title,body.plan.title)
-  assert.equal(body.plan.lessons[0].task,'')
+  assert.equal('task' in body.plan.lessons[0],false)
   assert.match(lessonContent(body.plan.lessons[0]),/<video/)
   assert.equal(body.request,saveCommand(state,'publish',()=>assert.fail()).request)
   editorUpdate(state,'body','替换为一段文字')
@@ -39,7 +39,7 @@ test('导入讲义：中文、Markdown、纯文本分节；代码块中的标记
   assert.equal(JSON.stringify(s.doc),before)
 })
 
-test('暂存恢复、移除撤销、冲突副本和已有作业保护',()=>{
+test('暂存恢复、移除撤销、冲突副本和已有进度保护',()=>{
   const c={id:5,title:'架构',version:3,edit:2,progress:[{lid:7}],lessons:[{id:7,title:'概念',body:'阅读',task:'描述一个场景'}]}
   const s=beginEditing(c)
   editStructure(s,'add')
@@ -60,12 +60,12 @@ test('暂存恢复、移除撤销、冲突副本和已有作业保护',()=>{
 test('学员文件：仅公开内容、可作为讲义重新导入，不执行教师输入',()=>{
   const payload='</template><script>alert(1)</script>\n甲 & 乙'
   const course={live:1,code:'PRIVATE-CODE',title:'课程',notice:'公告',draft:{title:'PRIVATE-DRAFT'},
-    students:[{login:'PRIVATE-LOGIN'}],lessons:[{id:1,title:'第一课',body:payload,task:'写点什么',answer:'PRIVATE-ANSWER',feedback:'PRIVATE-FEEDBACK',resource:'https://example.org/a?b=2&c=3'}]}
+    students:[{login:'PRIVATE-LOGIN'}],lessons:[{id:1,title:'第一课',body:payload,task:'PRIVATE-TASK',answer:'PRIVATE-ANSWER',feedback:'PRIVATE-FEEDBACK',resource:'https://example.org/a?b=2&c=3'}]}
   const page=learnerFile(course)
   assert.doesNotMatch(page,/PRIVATE-|<script>alert/)
   assert.equal(page.match(/<script>/g).length,1)
   assert.equal(page.match(/<\/script>/g).length,1)
-  assert.match(page,/下载我的回答/)
+  assert.doesNotMatch(page,/下载我的回答|课后作业|textarea|\btask\b/)
   assert.doesNotThrow(()=>new vm.Script(page.split('<script>')[1].split('</script>')[0]))
   const imported=parseWorkbook(page)
   assert.equal(imported.lessons[0].body,payload)
@@ -96,13 +96,14 @@ test('离线草稿：允许半成品重开，过滤身份、旧课节编号和�
   row.body='第一版'
   row.resource='https://'
   row.answer='PRIVATE-ANSWER'
-  row.task='待补充'
+  row.task='PRIVATE-OLD-PROMPT'
   editStructure(s,'add')
   const raw=draftFile(s.doc)
   assert.doesNotMatch(raw,/PRIVATE-|77/)
   const reloaded=beginEditing()
   assert.equal(appendHandout(reloaded,raw,'备课.json'),2)
   assert.equal(reloaded.doc.title,'')
+  assert.equal('task' in reloaded.doc.lessons[0],false)
   assert.equal(reloaded.doc.lessons[0].resource,'https://')
   assert.equal(reloaded.doc.lessons[0].body,'第一版')
   assert.equal(reloaded.doc.lessons[0].id,-1)
@@ -111,4 +112,21 @@ test('离线草稿：允许半成品重开，过滤身份、旧课节编号和�
     assert.throws(()=>appendHandout(reloaded,text,'草稿.json'))
   }
   assert.equal(JSON.stringify(reloaded.doc),before)
+})
+
+test('导入旧版学员文件、草稿与浏览器暂存时仅保留学习内容',()=>{
+  const old={title:'旧课程',notice:'通知',lessons:[
+    {id:-1,title:'第一课',body:'正文',resource:'https://example.org/a',task:'PRIVATE-TASK',answer:'PRIVATE-ANSWER'}
+  ]}
+  const html='<template id="fuyao-v1">'+JSON.stringify(old)+'</template>'
+  const json=JSON.stringify({format:'fuyao-draft-v1',...old})
+  const states=[beginEditing(),beginEditing(),beginEditing(undefined,{doc:old,index:0})]
+  appendHandout(states[0],html,'旧版.html')
+  appendHandout(states[1],json,'草稿.json')
+  for(const s of states){
+    assert.equal(s.doc.title,'旧课程')
+    assert.equal(s.doc.lessons[0].body,'正文')
+    assert.equal(s.doc.lessons[0].resource,'https://example.org/a')
+    assert.doesNotMatch(JSON.stringify(s.doc)+editorPage(s,null,true)+draftFile(s.doc),/PRIVATE-|作业|批改/)
+  }
 })

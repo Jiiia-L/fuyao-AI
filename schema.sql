@@ -1,11 +1,29 @@
-PRAGMA foreign_keys=ON;
- PRAGMA journal_mode=WAL;
- PRAGMA busy_timeout=3000;
- CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, login TEXT UNIQUE, name TEXT, password TEXT, teacher INTEGER DEFAULT 0);
- CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, uid INTEGER REFERENCES users, expires INTEGER);
- CREATE TABLE IF NOT EXISTS courses(id INTEGER PRIMARY KEY, owner INTEGER REFERENCES users, title TEXT, code TEXT UNIQUE, live INTEGER DEFAULT 0, version INTEGER DEFAULT 1);
- CREATE TABLE IF NOT EXISTS lessons(id INTEGER PRIMARY KEY, cid INTEGER REFERENCES courses, title TEXT, body TEXT, task TEXT);
- CREATE TABLE IF NOT EXISTS members(uid INTEGER REFERENCES users, cid INTEGER REFERENCES courses, PRIMARY KEY(uid,cid));
- CREATE TABLE IF NOT EXISTS progress(uid INTEGER REFERENCES users, lid INTEGER REFERENCES lessons, updated INTEGER, PRIMARY KEY(uid,lid));
- CREATE TABLE IF NOT EXISTS reviews(uid INTEGER REFERENCES users, lid INTEGER REFERENCES lessons, revision INTEGER, answer TEXT, feedback TEXT, state TEXT, reviewed INTEGER, PRIMARY KEY(uid,lid,revision));
- CREATE TABLE IF NOT EXISTS work(uid INTEGER REFERENCES users, lid INTEGER REFERENCES lessons, answer TEXT, feedback TEXT DEFAULT '', state TEXT DEFAULT '待批改', revision INTEGER DEFAULT 1, updated INTEGER, PRIMARY KEY(uid,lid));
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY, login TEXT UNIQUE, name TEXT, password TEXT, teacher INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, uid INTEGER REFERENCES users, expires INTEGER);
+CREATE TABLE IF NOT EXISTS courses(
+  id INTEGER PRIMARY KEY, owner INTEGER REFERENCES users, title TEXT, code TEXT UNIQUE,
+  live INTEGER DEFAULT 0, version INTEGER DEFAULT 1, notice TEXT NOT NULL DEFAULT '',
+  draft TEXT, edit INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS members(
+  uid INTEGER REFERENCES users, cid INTEGER REFERENCES courses,
+  blocked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(uid,cid)
+);
+CREATE TABLE IF NOT EXISTS lessons(
+  id INTEGER PRIMARY KEY, cid INTEGER REFERENCES courses, title TEXT, body TEXT,
+  position INTEGER NOT NULL DEFAULT 0, resource TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS progress(
+  uid INTEGER REFERENCES users, lid INTEGER REFERENCES lessons, updated INTEGER, PRIMARY KEY(uid,lid)
+);
+CREATE TABLE IF NOT EXISTS receipts(
+  uid INTEGER REFERENCES users, request TEXT, fingerprint TEXT, cid INTEGER REFERENCES courses, PRIMARY KEY(uid,request)
+);
+CREATE TABLE IF NOT EXISTS changes(uid INTEGER PRIMARY KEY REFERENCES users, stamp TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS lessons_course ON lessons(cid,position,id);
+CREATE INDEX IF NOT EXISTS course_teacher ON courses(owner);
+CREATE INDEX IF NOT EXISTS course_students ON members(cid,uid);
+CREATE INDEX IF NOT EXISTS lesson_progress ON progress(lid,uid);
+CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);

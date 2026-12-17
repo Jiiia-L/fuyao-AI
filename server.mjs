@@ -23,15 +23,13 @@ if(command==='--restore'){
 }
 if(command==='--backup'&&!existsSync(path)) throw Error('未找到数据库')
 const db = new DatabaseSync(path)
-db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'))
+db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;')
 const backup=()=>snapshot(db,resolve(dir,'backups'),label)
 if(command==='--backup'){
   console.log(backup())
   process.exit(0)
 }
-if(db.prepare('PRAGMA user_version').get().user_version<2&&db.prepare('SELECT 1 FROM users LIMIT 1').get())
-  console.error('升级前已保存快照',backup())
-migrate(db)
+migrate(db,()=>console.error('升级前已保存快照',backup()))
 const run = (sql,...args)=>db.prepare(sql).run(...args)
 const one = (sql,...args)=>db.prepare(sql).get(...args)
 const all = (sql,...args)=>db.prepare(sql).all(...args)
@@ -98,7 +96,6 @@ function dashboard(u) {
     if(u.teacher){
       c.draft=c.draft?JSON.parse(c.draft):null
       c.students=[]
-      c.inbox=[]
       c.progress=[]
     }
   }
@@ -117,39 +114,23 @@ function dashboard(u) {
       student.done=completed.get(cid+'-'+student.id)||0
       groups.get(cid).students.push(student)
     }
-    for(const {cid,...work} of all(`SELECT l.cid,w.uid,w.lid,w.revision,w.state,w.submitted,w.updated,u.name,u.login,l.title
-        FROM work w JOIN lessons l ON w.lid=l.id JOIN users u ON w.uid=u.id JOIN courses c ON c.id=l.cid
-        WHERE c.owner=? ORDER BY w.updated DESC`,u.id))groups.get(cid).inbox.push(work)
   }else{
-    for(const lesson of all(`SELECT l.*,p.updated done,w.state,w.revision,w.updated,w.submitted,r.sent
+    for(const lesson of all(`SELECT l.*,p.updated done
         FROM lessons l JOIN courses c ON c.id=l.cid JOIN members m ON m.cid=c.id
-        LEFT JOIN reminders r ON r.lid=l.id AND r.uid=m.uid
         LEFT JOIN progress p ON p.lid=l.id AND p.uid=m.uid
-        LEFT JOIN work w ON w.lid=l.id AND w.uid=m.uid
         WHERE m.uid=? AND m.blocked=0 AND c.live=1 ORDER BY l.cid,l.position,l.id`,u.id)){
       groups.get(lesson.cid).lessons.push(lesson)
     }
   }
   return {user:u,courses,demo,stamp:stamp(u)}
 }
-function detail(u,b) {
-  check(Number.isSafeInteger(b.lid) && (!u.teacher||Number.isSafeInteger(b.uid)),'参数错误',400)
-  const uid=u.teacher?b.uid:u.id
-  const l=one(`SELECT l.id,c.owner,c.live,m.blocked FROM lessons l JOIN courses c ON c.id=l.cid
-    JOIN members m ON m.cid=c.id WHERE l.id=? AND m.uid=?`,b.lid,uid)
-  check(l && (u.teacher?l.owner===u.id:l.live&&!l.blocked))
-  const work=one('SELECT * FROM work WHERE lid=? AND uid=?',l.id,uid)
-  const history=all('SELECT * FROM reviews WHERE lid=? AND uid=? ORDER BY revision DESC',l.id,uid)
-  return {work:work||null,history}
-}
-
 function publishPlan(c,plan,original=all('SELECT * FROM lessons WHERE cid=?',c.id)) {
   check(plan.lessons.length,'请先添加课节',400)
   assertPlan(original,plan)
   for(const [i,l] of plan.lessons.entries()){
-    const values=[l.title,l.body,l.task,l.resource,i+1,c.id]
-    if(l.id<0) run('INSERT INTO lessons(title,body,task,resource,position,cid) VALUES(?,?,?,?,?,?)',...values)
-    else run('UPDATE lessons SET title=?,body=?,task=?,resource=?,position=? WHERE cid=? AND id=?',...values,l.id)
+    const values=[l.title,l.body,l.resource,i+1,c.id]
+    if(l.id<0) run('INSERT INTO lessons(title,body,resource,position,cid) VALUES(?,?,?,?,?)',...values)
+    else run('UPDATE lessons SET title=?,body=?,resource=?,position=? WHERE cid=? AND id=?',...values,l.id)
   }
   const retained=new Set(plan.lessons.map(l=>l.id))
   for(const old of original) {
@@ -159,7 +140,7 @@ function publishPlan(c,plan,original=all('SELECT * FROM lessons WHERE cid=?',c.i
 }
 function assertPlan(lessons,plan) {
   try {
-    validatePlan(lessons,plan,id=>one('SELECT 1 FROM progress WHERE lid=?',id)||one('SELECT 1 FROM work WHERE lid=?',id))
+    validatePlan(lessons,plan,id=>one('SELECT 1 FROM progress WHERE lid=?',id))
   } catch(e){check(false,e.message,409)}
 }
 function editorial(c,b) {
@@ -223,9 +204,9 @@ function compose(u,b) {
 }
 
 function change(u,b) {
-  const allowed=u.teacher?["create","lesson","rename","publish","rotate","review","stage","discard","release","access","remind"]:["join","submit","done"]
+  const allowed=u.teacher?["create","lesson","rename","publish","rotate","stage","discard","release","access"]:["join","done"]
   check(allowed.includes(b.action))
-  const ids=u.teacher?(b.action==="create"?[]:b.action==="review"?["cid","lid","uid","revision"]:["cid","version"]):b.action==="join"?[]:["lid","version"]
+  const ids=u.teacher?(b.action==="create"?[]:["cid","version"]):b.action==="join"?[]:["lid","version"]
   check(ids.every(k=>Number.isSafeInteger(b[k]) && b[k]>0) &&
     (b.lid===undefined || (Number.isSafeInteger(b.lid)&&b.lid!==0)),'参数错误',400)
   if (u.teacher) {
@@ -235,15 +216,6 @@ function change(u,b) {
     }
     const c=one('SELECT * FROM courses WHERE id=? AND owner=?',b.cid,u.id)
     check(c)
-    const l=one('SELECT * FROM lessons WHERE cid=? AND id=?',c.id,b.lid??0)
-    if(b.action==='review') {
-      check(l && ['需修改','已通过'].includes(b.state))
-      const r=run(`UPDATE work SET feedback=?,state=?,updated=? WHERE uid=? AND lid=? AND state='待批改' AND revision=?`,
-        field(b.feedback,3000),b.state,Date.now(),b.uid,l.id,b.revision)
-      check(r.changes,'作业状态已改变，请刷新',409)
-      run('INSERT INTO reviews SELECT uid,lid,revision,answer,feedback,state,updated FROM work WHERE uid=? AND lid=?',b.uid,l.id)
-      return
-    }
     check(c.version===b.version,'内容已更新，请刷新后再试',409)
     if(['stage','discard','release'].includes(b.action)) return editorial(c,b)
     if(b.action==='access'){
@@ -251,15 +223,6 @@ function change(u,b) {
       const changed=run('UPDATE members SET blocked=? WHERE uid=? AND cid=? AND blocked<>?',Number(b.blocked),b.uid,c.id,Number(b.blocked))
       check(changed.changes,'学员状态已变更，请刷新',409)
       return
-    }
-    if(b.action==='remind'){
-      check(c.live && l?.task,'请先发布带作业的课节',400)
-      const now=Date.now()
-      const result=run(`INSERT INTO reminders(uid,lid,sent)
-        SELECT m.uid,?,? FROM members m JOIN progress p ON p.uid=m.uid AND p.lid=? LEFT JOIN work w ON w.uid=m.uid AND w.lid=?
-        WHERE m.cid=? AND m.blocked=0 AND (w.state IS NULL OR w.state='需修改')
-        ON CONFLICT(uid,lid) DO UPDATE SET sent=excluded.sent WHERE reminders.sent<?`,l.id,now,l.id,l.id,c.id,now-86400000)
-      return {count:result.changes}
     }
     if(b.action==='publish') {
       check(one('SELECT id FROM lessons WHERE cid=?',c.id),'请先添加课节',400)
@@ -271,13 +234,11 @@ function change(u,b) {
       check(!c.live&&!c.draft,'请在草稿中编辑',409)
       if(b.action==='rename') run('UPDATE courses SET title=? WHERE id=?',field(b.title,80),c.id)
       else if(b.action==='lesson') {
-        const values=[field(b.title,80),field(b.body,20000),field(b.task,2000,0)]
+        const values=[field(b.title,80),field(b.body,20000)]
         if(b.lid) {
-          check(l)
-          check(l.task===values[2] || (!one('SELECT uid FROM work WHERE lid=?',l.id) && !one('SELECT uid FROM progress WHERE lid=?',l.id)),
-            '已有学习记录，不能更换作业，请新增课节',409)
-          run('UPDATE lessons SET title=?,body=?,task=? WHERE id=?',...values,l.id)
-        } else run('INSERT INTO lessons(title,body,task,cid,position) VALUES(?,?,?,?,(SELECT coalesce(max(position),0)+1 FROM lessons WHERE cid=?))',...values,c.id,c.id)
+          check(one('SELECT 1 FROM lessons WHERE cid=? AND id=?',c.id,b.lid))
+          run('UPDATE lessons SET title=?,body=? WHERE id=?',...values,b.lid)
+        } else run('INSERT INTO lessons(title,body,cid,position) VALUES(?,?,?,(SELECT coalesce(max(position),0)+1 FROM lessons WHERE cid=?))',...values,c.id,c.id)
       } else check(false)
     }
     run('UPDATE courses SET version=version+1 WHERE id=?',c.id)
@@ -294,15 +255,6 @@ function change(u,b) {
     WHERE l.id=? AND m.uid=? AND m.blocked=0 AND c.live=1`,b.lid,u.id)
   check(l)
   check(l.version===b.version,'课程已更新，请刷新后再试',409)
-  if(b.action==='submit') {
-    check(l.task)
-    const previous=one('SELECT * FROM work WHERE uid=? AND lid=?',u.id,l.id)
-    check((previous?.revision??0)===b.revision && (!previous || previous.state==='需修改'),'请刷新查看最新批改状态',409)
-    const now=Date.now()
-    run(`INSERT INTO work(uid,lid,answer,updated,submitted) VALUES(?,?,?,?,?) ON CONFLICT(uid,lid)
-      DO UPDATE SET answer=excluded.answer,state='待批改',revision=revision+1,updated=excluded.updated,submitted=excluded.submitted`,u.id,l.id,field(b.answer,6000),now,now)
-    run('DELETE FROM reminders WHERE uid=? AND lid=?',u.id,l.id)
-  } else check(b.action==='done')
   run('INSERT OR IGNORE INTO progress VALUES(?,?,?)',u.id,l.id,Date.now())
 }
 
@@ -361,7 +313,6 @@ async function api(req,res,b) {
   check(u,'请重新登录',401)
   if(b.actor!==undefined) check(b.actor===u.id,'登录账号已切换，请刷新',409)
   if(b.action==='status') return {stamp:stamp(u)}
-  if(b.action==='detail') return atomic(()=>detail(u,b),true)
   if(b.action==='compose')return atomic(()=>compose(u,b))
   if(b.action==='join') limit('join'+u.id,15)
   return atomic(()=>{
@@ -370,7 +321,7 @@ async function api(req,res,b) {
       run('INSERT OR REPLACE INTO changes VALUES(?,?)',u.id,token(12))
     } else {
       const cid=u.teacher?b.cid:b.action==='join'?result.id:one('SELECT cid FROM lessons WHERE id=?',b.lid).cid
-      if(['done','submit','review','join','access'].includes(b.action)){
+      if(['done','join','access'].includes(b.action)){
         const owner=one('SELECT owner FROM courses WHERE id=?',cid).owner
         run('INSERT OR REPLACE INTO changes VALUES(?,?)',owner,token(12))
         run('INSERT OR REPLACE INTO changes VALUES(?,?)',u.teacher?b.uid:u.id,token(12))
@@ -403,7 +354,7 @@ createServer(async(req,res)=>{
     for await(const part of req){size+=part.length;check(size<=2200000,'请求过大',413);parts.push(part)}
     const body=JSON.parse(Buffer.concat(parts).toString())
     check(body && typeof body.action==='string' && !Array.isArray(body) && Object.entries(body).every(([key,v])=> (body.action==='compose'&&key==='plan')||['number','string','boolean'].includes(typeof v)),'参数错误',400)
-    check(!body.due,'课程按个人进度学习，请刷新旧页面',400)
+    check(!body.due&&!body.task&&!(Array.isArray(body.plan?.lessons)&&body.plan.lessons.some(l=>l?.task)),'课程格式已更新，请刷新旧页面',400)
     res.end(JSON.stringify(await api(req,res,body)))
   } catch(e) {
     res.statusCode=e.status || (e instanceof SyntaxError?400:500)

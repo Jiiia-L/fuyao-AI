@@ -4,19 +4,17 @@ import {seed} from '../seed.mjs'
 import {migrate} from '../migrate.mjs'
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 const db=new DatabaseSync(':memory:')
-db.exec(read('schema.sql'))
+db.exec('PRAGMA foreign_keys=ON')
 migrate(db)
 seed((sql,...args)=>db.prepare(sql).run(...args))
 const all=(sql,...args)=>db.prepare(sql).all(...args)
 const sample={teacher:all('SELECT id,name,login,teacher FROM users WHERE id=1')[0],
   student:all('SELECT id,name,login,teacher FROM users WHERE id=2')[0],
-  courses:all('SELECT * FROM courses ORDER BY id'),history:[]}
+  courses:all('SELECT * FROM courses ORDER BY id')}
 for(const c of sample.courses) {
   c.students=all('SELECT u.id,u.name,u.login,m.blocked FROM members m JOIN users u ON m.uid=u.id WHERE m.cid=?',c.id)
   c.lessons=all('SELECT * FROM lessons WHERE cid=? ORDER BY position,id',c.id)
-  c.inbox=all('SELECT w.*,l.title,u.name,u.login FROM work w JOIN users u ON u.id=w.uid JOIN lessons l ON l.id=w.lid WHERE l.cid=?',c.id)
   c.progress=all('SELECT p.* FROM progress p JOIN lessons l ON p.lid=l.id WHERE l.cid=?',c.id)
-  c.reminders=[]
 }
 db.close()
 const moduleSource=file=>read(file).replace(/^import .*$/gm,'').replaceAll('export function','function')

@@ -1,53 +1,51 @@
-export function migrate(db) {
+import {readFileSync} from 'node:fs'
+import {coursePlan} from './public/course.mjs'
+
+const current=3
+const schema=readFileSync(new URL('./schema.sql',import.meta.url),'utf8')
+const versionOf=db=>db.prepare('PRAGMA user_version').get().user_version
+const hasLessons=db=>db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lessons'").get()
+
+// New classrooms only create the current schema. Legacy data stays in the
+// verified pre-upgrade snapshot. Never retire a legacy table without it.
+export function migrate(db,backup){
+  const before=versionOf(db)
+  if(before>current)throw Error('数据库版本比当前程序新，请使用新版程序')
+  if(before===current)return
+  const legacy=!!hasLessons(db)
+  if(legacy){
+    if(!backup)throw Error('升级前需要备份现有课堂')
+    backup()
+  }
   db.exec('BEGIN IMMEDIATE')
   try {
-    const version=db.prepare('PRAGMA user_version').get().user_version
-    if(version>2) throw Error('数据库版本比当前程序新，请使用新版程序')
-    if(!version) db.exec(`
-      ALTER TABLE courses ADD COLUMN notice TEXT NOT NULL DEFAULT '';
-      ALTER TABLE courses ADD COLUMN draft TEXT;
-      ALTER TABLE courses ADD COLUMN edit INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE lessons ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
-      UPDATE lessons SET position=id;
-      ALTER TABLE lessons ADD COLUMN resource TEXT NOT NULL DEFAULT '';
-      ALTER TABLE lessons ADD COLUMN due INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE members ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE work ADD COLUMN submitted INTEGER;
-      UPDATE work SET submitted=updated WHERE state='待批改';
-      CREATE TABLE reminders(uid INTEGER REFERENCES users, lid INTEGER REFERENCES lessons ON DELETE CASCADE, sent INTEGER NOT NULL, PRIMARY KEY(uid,lid));
-      CREATE INDEX lessons_course ON lessons(cid,position,id);
-      CREATE INDEX course_teacher ON courses(owner);
-      CREATE INDEX course_students ON members(cid,uid);
-      CREATE INDEX lesson_progress ON progress(lid,uid);
-      CREATE INDEX lesson_work ON work(lid,uid);
-      CREATE INDEX review_history ON reviews(lid,uid,revision);
-      CREATE INDEX session_expiry ON sessions(expires);
-      PRAGMA user_version=1;
-    `)
-    if(version<2) {
-      // Preserve old scheduling metadata outside the live course document.
-      db.exec(`
-        CREATE TABLE legacy_schedule(cid INTEGER, lid INTEGER, source TEXT,
-          title TEXT, due INTEGER, PRIMARY KEY(cid,lid,source));
-        INSERT INTO legacy_schedule
-          SELECT cid,id,'published',title,due FROM lessons WHERE due>0;
-        ALTER TABLE lessons DROP COLUMN due;
-        CREATE TABLE receipts(uid INTEGER REFERENCES users, request TEXT, fingerprint TEXT,
-          cid INTEGER REFERENCES courses, PRIMARY KEY(uid,request));
-        CREATE TABLE IF NOT EXISTS changes(uid INTEGER PRIMARY KEY REFERENCES users, stamp TEXT NOT NULL);
+    if(before!==versionOf(db)||legacy!==!!hasLessons(db))throw Error('数据库已变更，请重启课堂')
+    if(legacy){
+      if(before===0)db.exec(`
+        ALTER TABLE courses ADD COLUMN notice TEXT NOT NULL DEFAULT '';
+        ALTER TABLE courses ADD COLUMN draft TEXT;
+        ALTER TABLE courses ADD COLUMN edit INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE members ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE lessons ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE lessons ADD COLUMN resource TEXT NOT NULL DEFAULT '';
+        UPDATE lessons SET position=id;
       `)
-      const archive=db.prepare("INSERT INTO legacy_schedule VALUES(?,?,'draft',?,?)")
       const update=db.prepare('UPDATE courses SET draft=? WHERE id=?')
-      for(const {id,draft} of db.prepare('SELECT id,draft FROM courses WHERE draft IS NOT NULL').all()) {
-        const doc=JSON.parse(draft)
-        for(const l of doc.lessons){
-          if(l.due)archive.run(id,l.id,l.title,l.due)
-          delete l.due
-        }
+      for(const {id,draft} of db.prepare('SELECT id,draft FROM courses WHERE draft IS NOT NULL').all()){
+        const doc=coursePlan(JSON.parse(draft))
         update.run(JSON.stringify(doc),id)
       }
-      db.exec('PRAGMA user_version=2')
+      db.exec(`
+        DROP TABLE IF EXISTS reminders;
+        DROP TABLE IF EXISTS reviews;
+        DROP TABLE IF EXISTS work;
+        ALTER TABLE lessons DROP COLUMN task;
+      `)
+      if(before===1)db.exec('ALTER TABLE lessons DROP COLUMN due')
     }
+    db.exec(schema)
+    if(db.prepare('PRAGMA foreign_key_check').get())throw Error('课节关联校验失败')
+    db.exec('PRAGMA user_version=3')
     db.exec('COMMIT')
-  } catch(e) {db.exec('ROLLBACK');throw e}
+  }catch(e){db.exec('ROLLBACK');throw e}
 }
