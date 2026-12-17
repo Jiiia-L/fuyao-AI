@@ -206,6 +206,17 @@ def check(page, url, folder, offline):
     button(page, "创建课程").click()
     expect(page.locator("dialog")).not_to_be_visible()
     expect(page.get_by_label("课程名称", exact=True)).to_have_value("")
+    # Re-import the actual portable learner file into a separate blank draft.
+    button(page, "导入讲义").click()
+    page.locator("#handout").set_input_files(path)
+    expect(page.locator('[name="filename"]')).to_have_value("video-reader.html")
+    button(page, "导入课程").click()
+    expect(page.get_by_label("课程名称", exact=True)).to_have_value("用标题建课")
+    expect(page.locator("#manuscript h2")).to_have_count(3)
+    expect(page.locator("#manuscript strong").last).to_have_text("关键观点")
+    check_video(page, "#manuscript video")
+    page.reload()
+    check_video(page, "#manuscript video")
     assert not errors, errors
 
 

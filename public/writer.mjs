@@ -1,6 +1,6 @@
 import {manuscript,textOfEditor,splitManuscript,documentFromText} from './document.mjs'
 import {indexHTML} from './editor.mjs'
-import {escapeHTML,richLine,videoBlock,isVideo} from './reader.mjs'
+import {richLine,videoBlock,isVideo} from './reader.mjs'
 import {materialUrl} from './course.mjs'
 
 // One editable document. Only the outline is redrawn while typing.

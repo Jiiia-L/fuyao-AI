@@ -1,5 +1,5 @@
 import {materialUrl,mediaBlock} from './course.mjs'
-import {escapeHTML,proseBlocks,isVideo,videoBlock} from './reader.mjs'
+import {escapeHTML,proseBlocks,isVideo} from './reader.mjs'
 
 function includeHeading(doc,row,i){
   if(!i&&doc.lessons.length===1&&(!row.title||row.title===doc.title))return false

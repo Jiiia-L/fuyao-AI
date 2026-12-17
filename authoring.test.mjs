@@ -186,3 +186,13 @@ test('学员文件只嵌入已发布正文引用的视频，残缺的视频不�
   assert.match(html,/data:video\/webm;base64,GkXfow==/)
   assert.doesNotMatch(html,/PRIVATE|src="\/clips\//)
 })
+
+test('仅将可播放的视频计入本地素材，代码示例不打包，重复插入只存一份',()=>{
+  const id='b'.repeat(32),other='c'.repeat(32)
+  const real='  ![视频](clip:'+id+')  '
+  const example='![视频](clip:'+other+')'
+  const body=[real,'```markdown',example,'```','行内 '+example,real,'~~~',example,'~~~'].join('\n')
+  assert.deepEqual(clipIds([{body}]),[id])
+  assert.deepEqual(clipIds([{body:'```\n'+example}]),[])
+  assert.equal(lessonContent({id:3,body}).match(/<video /g).length,2)
+})

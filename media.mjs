@@ -9,9 +9,9 @@ export function mediaLibrary(db){
     mime TEXT NOT NULL, data BLOB NOT NULL)`)
   const meta=db.prepare('SELECT owner,length(data) AS size,mime FROM clips WHERE id=?')
   const insert=db.prepare('INSERT INTO clips(id,owner,mime,data) VALUES(?,?,?,?)')
-  const permitted=db.prepare(`SELECT 1 FROM lessons l JOIN courses c ON c.id=l.cid
+  const candidates=db.prepare(`SELECT l.body FROM lessons l JOIN courses c ON c.id=l.cid
     JOIN members m ON m.cid=c.id
-    WHERE c.live=1 AND m.blocked=0 AND m.uid=? AND c.owner=? AND instr(l.body,?)>0 LIMIT 1`)
+    WHERE c.live=1 AND m.blocked=0 AND m.uid=? AND c.owner=? AND instr(l.body,?)>0`)
   function save(owner,lessons,files={}){
     let total=0
     const ids=clipIds(lessons)
@@ -37,7 +37,7 @@ export function mediaLibrary(db){
 
   function serve(req,res,user,id){
     const file=meta.get(id)
-    requireMedia(file&&(user.teacher?file.owner===user.id:permitted.get(user.id,file.owner,'![视频](clip:'+id+')')),'视频不可用',404)
+    requireMedia(file&&(user.teacher?file.owner===user.id:candidates.all(user.id,file.owner,'![视频](clip:'+id+')').some(row=>clipIds([row]).includes(id))),'视频不可用',404)
     let first=0,last=file.size-1
     const range=req.headers.range
     if(range){

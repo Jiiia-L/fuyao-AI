@@ -122,7 +122,7 @@ export function localFilms(scope,offlineMode,notify){
       for(const row of doc.lessons)row.body=row.body.replaceAll('clip:'+old,id)
     }
     delete doc.clips
-    return html?marker+JSON.stringify(doc)+'</template>':JSON.stringify(doc)
+    return html?marker+JSON.stringify(doc).replaceAll('<','\\u003c')+'</template>':JSON.stringify(doc)
   }
   return {add,restore,gather,bring}
 }

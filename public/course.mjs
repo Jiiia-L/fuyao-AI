@@ -153,7 +153,19 @@ export function readHandout(text,filename='') {
 export function clipIds(lessons){
   const ids=new Set()
   for(const {body} of lessons){
-    for(const m of (body||'').matchAll(/^!\[视频\]\(clip:([a-f0-9]{32})\)[ \t]*$/gm))ids.add(m[1])
+    if(!body?.includes('clip:'))continue
+    let fence=''
+    for(const line of body.split('\n')){
+      const marker=line.trim().match(/^(`{3,}|~{3,})/)?.[1]
+      if(marker){
+        if(!fence)fence=marker
+        else if(marker.startsWith(fence))fence=''
+        continue
+      }
+      if(fence)continue
+      const film=mediaBlock(line)
+      if(film.startsWith('clip:'))ids.add(film.slice(5))
+    }
   }
   return [...ids]
 }

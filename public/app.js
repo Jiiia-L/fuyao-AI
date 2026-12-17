@@ -41,7 +41,7 @@ async function api(action,values={}) {
 let navigation=0,lastStamp=null
 async function load() {
   const data=await api('load')
-  if(data.user?.id!==user?.id){studio=null;writer=null;releaseClips()}
+  if(data.user?.id!==user?.id){studio=null;writer=null;if(!offline)releaseClips()}
   ;({user,courses,demo}=data)
   lastStamp=data.stamp
   if(user?.teacher&&!courses.length&&(!location.hash||location.hash==='#home')&&!studio&&!readStudioCache(null))setPage('write',true)
