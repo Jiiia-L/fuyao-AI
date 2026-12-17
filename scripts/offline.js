@@ -1,5 +1,5 @@
 // In-memory rehearsal. All roles share a single dataset until the page reloads.
-let identity=null
+let identity=sample.teacher
 const code=()=>Math.random().toString(36).slice(2,12).toUpperCase()
 const learner=2
 const clone=value=>JSON.parse(JSON.stringify(value))
@@ -21,9 +21,17 @@ async function api(action,p={}){
   if(action==='load')return identity?{user:identity,demo:true,courses:clone(offlineCourses())}:{demo:true}
   if(action==='demo'){identity=p.teacher?sample.teacher:sample.student;return {}}
   if(action==='logout'){identity=null;return {}}
-  if(action==='create'){
-    const id=sample.courses.length+1
-    sample.courses.unshift({id,title:p.title.trim(),code:code(),version:1,edit:0,live:0,students:[],lessons:[],inbox:[],reminders:[],progress:[]})
+  if(action==='compose'){
+    const existing=sample.courses.find(x=>x.id===p.cid)
+    if(existing&&(existing.edit!==p.edit||existing.version!==p.version))throw Error('课程已更新，请重新读取')
+    const id=existing?.id||Math.max(0,...sample.courses.map(c=>c.id))+1
+    const c=existing||{id,code:code(),version:0,edit:0,students:[],lessons:[],inbox:[],reminders:[],progress:[]}
+    const plan=preparePlan(p.plan,c.lessons)
+    validatePlan(c.lessons,plan,lid=>c.progress.some(x=>x.lid===lid))
+    const lessons=plan.lessons.map(l=>({...l,cid:id,id:l.id<0?++lastLesson:l.id}))
+    for(const item of c.inbox)item.title=lessons.find(l=>l.id===item.lid).title
+    Object.assign(c,{title:plan.title,notice:plan.notice,lessons,live:1,draft:null,version:c.version+1,edit:c.edit+1})
+    if(!existing)sample.courses.unshift(c)
     return {id}
   }
   if(action==='join'){
@@ -43,26 +51,13 @@ async function api(action,p={}){
   if(action==='rotate')c.code=code()
   if(action==='publish')c.live=Number(!c.live)
   if(action==='discard')c.draft=null
-  if(action==='stage'||action==='release'){
-    const plan=action==='stage'?editPlan(c,p):c.draft
-    validatePlan(c.lessons,plan,id=>c.progress.some(x=>x.lid===id))
-    if(action==='stage')c.draft=plan
-    else{
-      if(!plan.lessons.length)throw Error('请先添加课节')
-      c.lessons=plan.lessons.map(l=>({...l,cid:c.id,id:l.id<0?++lastLesson:l.id}))
-      for(const item of c.inbox){
-        const current=c.lessons.find(l=>l.id===item.lid)
-        Object.assign(item,{title:current.title,due:current.due})
-      }
-      Object.assign(c,{title:plan.title,notice:plan.notice,draft:null,live:1})
-    }
-  }
   if(action==='remind'){
     let count=0
     for(const s of c.students){
       const byStudent=x=>x.uid===s.id&&x.lid===p.lid
       const prior=c.reminders.find(byStudent)
-      if(s.blocked||!pendingTask(c.inbox.find(byStudent)||{})||prior?.sent>now-86400000)continue
+      const pending=c.inbox.find(byStudent)
+      if(s.blocked||!c.progress.some(byStudent)||(pending&&pending.state!=='需修改')||prior?.sent>now-86400000)continue
       if(prior)prior.sent=now
       else c.reminders.push({uid:s.id,lid:p.lid,sent:now})
       count++
@@ -74,7 +69,7 @@ async function api(action,p={}){
       if(!p.answer.trim())throw Error('请填写答案')
       const update={answer:p.answer.trim(),revision:(w?.revision||0)+1,state:'待批改',submitted:now,updated:now}
       if(w)Object.assign(w,update)
-      else c.inbox.unshift({...update,name:identity.name,lid:p.lid,uid,title:lesson.title,due:lesson.due,login:'student'})
+      else c.inbox.unshift({...update,name:identity.name,lid:p.lid,uid,title:lesson.title,login:'student'})
       c.reminders=c.reminders.filter(x=>!match(x))
     }
     if(!c.progress.some(match))c.progress.push({uid,lid:p.lid,updated:now})

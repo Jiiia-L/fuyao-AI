@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { snapshot,restoreToEmpty } from './storage.mjs'
 import { migrate } from './migrate.mjs'
-import { editPlan,validatePlan } from './public/course.mjs'
+import { editPlan,validatePlan,preparePlan } from './public/course.mjs'
 import { seed } from './seed.mjs'
 
 process.umask(0o077)
@@ -29,10 +29,9 @@ if(command==='--backup'){
   console.log(backup())
   process.exit(0)
 }
-if(!db.prepare('PRAGMA user_version').get().user_version&&db.prepare('SELECT 1 FROM users LIMIT 1').get())
+if(db.prepare('PRAGMA user_version').get().user_version<2&&db.prepare('SELECT 1 FROM users LIMIT 1').get())
   console.error('升级前已保存快照',backup())
 migrate(db)
-db.exec('CREATE TABLE IF NOT EXISTS changes(uid INTEGER PRIMARY KEY REFERENCES users, stamp TEXT NOT NULL)')
 const run = (sql,...args)=>db.prepare(sql).run(...args)
 const one = (sql,...args)=>db.prepare(sql).get(...args)
 const all = (sql,...args)=>db.prepare(sql).all(...args)
@@ -90,25 +89,49 @@ function touch(cid) {
 function dashboard(u) {
   const courses = u.teacher
     ? all('SELECT * FROM courses WHERE owner=? ORDER BY id DESC',u.id)
-    : all('SELECT c.id,c.title,c.live,c.version,c.notice,t.name FROM courses c JOIN members m ON c.id=m.cid JOIN users t ON t.id=c.owner WHERE m.uid=? AND m.blocked=0 AND live=1 ORDER BY c.id',u.id)
-  for (const c of courses) {
-    if(u.teacher) {
+    : all(`SELECT c.id,c.title,c.live,c.version,c.notice,t.name FROM courses c
+      JOIN members m ON c.id=m.cid JOIN users t ON t.id=c.owner
+      WHERE m.uid=? AND m.blocked=0 AND c.live=1 ORDER BY c.id`,u.id)
+  const groups=new Map(courses.map(c=>[c.id,c]))
+  for(const c of courses){
+    c.lessons=[]
+    if(u.teacher){
       c.draft=c.draft?JSON.parse(c.draft):null
-      c.lessons=all('SELECT * FROM lessons WHERE cid=? ORDER BY position,id',c.id)
-      c.reminders=all('SELECT r.* FROM reminders r JOIN lessons l ON l.id=r.lid WHERE l.cid=?',c.id)
-      c.progress=all('SELECT p.* FROM progress p JOIN lessons l ON l.id=p.lid WHERE l.cid=?',c.id)
-      c.students=all(`SELECT u.id,u.name,u.login,m.blocked,(SELECT count(*) FROM progress p JOIN lessons l ON l.id=p.lid WHERE p.uid=u.id AND l.cid=m.cid) done
-        FROM members m JOIN users u ON u.id=m.uid WHERE m.cid=?`,c.id)
-      c.inbox=all(`SELECT w.uid,w.lid,w.revision,w.state,w.submitted,w.updated,u.name,u.login,l.title,l.due FROM work w JOIN lessons l ON w.lid=l.id JOIN users u ON w.uid=u.id WHERE l.cid=? ORDER BY w.updated DESC`,c.id)
-    } else {
-      c.lessons=all(`SELECT l.*,p.updated done,w.state,w.revision,w.updated,w.submitted,r.sent FROM lessons l LEFT JOIN reminders r ON r.lid=l.id AND r.uid=?
-        LEFT JOIN progress p ON p.lid=l.id AND p.uid=? LEFT JOIN work w ON w.lid=l.id AND w.uid=?
-        WHERE l.cid=? ORDER BY l.position,l.id`,u.id,u.id,u.id,c.id)
+      c.students=[]
+      c.inbox=[]
+      c.progress=[]
+    }
+  }
+  if(u.teacher){
+    for(const lesson of all(`SELECT l.* FROM lessons l JOIN courses c ON c.id=l.cid
+        WHERE c.owner=? ORDER BY l.cid,l.position,l.id`,u.id))groups.get(lesson.cid).lessons.push(lesson)
+    const completed=new Map()
+    for(const {cid,...progress} of all(`SELECT l.cid,p.uid,p.lid,p.updated FROM progress p
+        JOIN lessons l ON l.id=p.lid JOIN courses c ON c.id=l.cid WHERE c.owner=?`,u.id)){
+      groups.get(cid).progress.push(progress)
+      const key=cid+'-'+progress.uid
+      completed.set(key,(completed.get(key)||0)+1)
+    }
+    for(const {cid,...student} of all(`SELECT m.cid,u.id,u.name,u.login,m.blocked FROM members m
+        JOIN users u ON u.id=m.uid JOIN courses c ON c.id=m.cid WHERE c.owner=? ORDER BY m.uid`,u.id)){
+      student.done=completed.get(cid+'-'+student.id)||0
+      groups.get(cid).students.push(student)
+    }
+    for(const {cid,...work} of all(`SELECT l.cid,w.uid,w.lid,w.revision,w.state,w.submitted,w.updated,u.name,u.login,l.title
+        FROM work w JOIN lessons l ON w.lid=l.id JOIN users u ON w.uid=u.id JOIN courses c ON c.id=l.cid
+        WHERE c.owner=? ORDER BY w.updated DESC`,u.id))groups.get(cid).inbox.push(work)
+  }else{
+    for(const lesson of all(`SELECT l.*,p.updated done,w.state,w.revision,w.updated,w.submitted,r.sent
+        FROM lessons l JOIN courses c ON c.id=l.cid JOIN members m ON m.cid=c.id
+        LEFT JOIN reminders r ON r.lid=l.id AND r.uid=m.uid
+        LEFT JOIN progress p ON p.lid=l.id AND p.uid=m.uid
+        LEFT JOIN work w ON w.lid=l.id AND w.uid=m.uid
+        WHERE m.uid=? AND m.blocked=0 AND c.live=1 ORDER BY l.cid,l.position,l.id`,u.id)){
+      groups.get(lesson.cid).lessons.push(lesson)
     }
   }
   return {user:u,courses,demo,stamp:stamp(u)}
 }
-
 function detail(u,b) {
   check(Number.isSafeInteger(b.lid) && (!u.teacher||Number.isSafeInteger(b.uid)),'参数错误',400)
   const uid=u.teacher?b.uid:u.id
@@ -120,17 +143,17 @@ function detail(u,b) {
   return {work:work||null,history}
 }
 
-function publishPlan(c,plan) {
+function publishPlan(c,plan,original=all('SELECT * FROM lessons WHERE cid=?',c.id)) {
   check(plan.lessons.length,'请先添加课节',400)
-  const original=all('SELECT * FROM lessons WHERE cid=?',c.id)
   assertPlan(original,plan)
   for(const [i,l] of plan.lessons.entries()){
-    const values=[l.title,l.body,l.task,l.resource,l.due,i+1,c.id]
-    if(l.id<0) run('INSERT INTO lessons(title,body,task,resource,due,position,cid) VALUES(?,?,?,?,?,?,?)',...values)
-    else run('UPDATE lessons SET title=?,body=?,task=?,resource=?,due=?,position=? WHERE cid=? AND id=?',...values,l.id)
+    const values=[l.title,l.body,l.task,l.resource,i+1,c.id]
+    if(l.id<0) run('INSERT INTO lessons(title,body,task,resource,position,cid) VALUES(?,?,?,?,?,?)',...values)
+    else run('UPDATE lessons SET title=?,body=?,task=?,resource=?,position=? WHERE cid=? AND id=?',...values,l.id)
   }
+  const retained=new Set(plan.lessons.map(l=>l.id))
   for(const old of original) {
-    if(!plan.lessons.some(l=>l.id===old.id)) run('DELETE FROM lessons WHERE id=? AND cid=?',old.id,c.id)
+    if(!retained.has(old.id)) run('DELETE FROM lessons WHERE id=? AND cid=?',old.id,c.id)
   }
   run('UPDATE courses SET title=?,notice=?,draft=NULL,live=1,version=version+1,edit=edit+1 WHERE id=?',plan.title,plan.notice,c.id)
 }
@@ -146,7 +169,7 @@ function editorial(c,b) {
     run('UPDATE courses SET draft=NULL,edit=edit+1 WHERE id=?',c.id)
   } else if(b.action==='release'){
     check(c.draft,'暂无待发布的修改',409)
-    publishPlan(c,c.draft)
+    publishPlan(c,checkedPlan(c.draft,all('SELECT * FROM lessons WHERE cid=?',c.id),true))
   } else {
     c.lessons=all('SELECT * FROM lessons WHERE cid=? ORDER BY position,id',c.id)
     let draft
@@ -154,6 +177,49 @@ function editorial(c,b) {
     assertPlan(c.lessons,draft)
     run('UPDATE courses SET draft=?,edit=edit+1 WHERE id=?',JSON.stringify(draft),c.id)
   }
+}
+
+function checkedPlan(doc,original,live){
+  try {return preparePlan(doc,original,live)}
+  catch(e){check(false,e.message,400)}
+}
+
+// The request receipt and the course commit together. A dropped response is safe to retry.
+function compose(u,b) {
+  check(u.teacher)
+  check(['publish','draft'].includes(b.mode)&&typeof b.request==='string'&&/^[a-zA-Z0-9_-]{16,80}$/.test(b.request),'发布参数不正确',400)
+  check(b.plan&&Array.isArray(b.plan.lessons)&&b.plan.lessons.every(l=>l&&typeof l==='object'&&
+    Object.values(l).every(v=>typeof v==='string'||typeof v==='number'))&&
+    Object.entries(b.plan).every(([k,v])=>k==='lessons'||typeof v==='string'),'课程内容格式不正确',400)
+  const key=digest(JSON.stringify([b.cid,b.version,b.edit,b.mode,b.plan]))
+  const previous=one('SELECT * FROM receipts WHERE uid=? AND request=?',u.id,b.request)
+  if(previous){
+    check(previous.fingerprint===key,'请求已处理，请重新加载',409)
+    return {id:previous.cid,replay:true}
+  }
+  const live=b.mode==='publish'
+  let c,original=[]
+  if(b.cid!==undefined){
+    check(Number.isSafeInteger(b.cid)&&b.cid>0,'课程编号不正确',400)
+    c=one('SELECT * FROM courses WHERE id=? AND owner=?',b.cid,u.id)
+    check(c)
+    check(b.version===c.version&&b.edit===c.edit,'其他页面已修改这门课，请先保留副本再加载最新内容',409)
+    original=all('SELECT * FROM lessons WHERE cid=? ORDER BY position,id',c.id)
+  }
+  const plan=checkedPlan(b.plan,original,live)
+  if(!c){
+    c={id:run('INSERT INTO courses(owner,title,code) VALUES(?,?,?)',u.id,plan.title,token(6).toUpperCase()).lastInsertRowid}
+  }
+  if(live){
+    publishPlan(c,plan,original)
+    touch(c.id)
+  }else{
+    assertPlan(original,plan)
+    run('UPDATE courses SET draft=?,edit=edit+1 WHERE id=?',JSON.stringify(plan),c.id)
+    run('INSERT OR REPLACE INTO changes VALUES(?,?)',u.id,token(12))
+  }
+  run('INSERT INTO receipts VALUES(?,?,?,?)',u.id,b.request,key,c.id)
+  return {id:c.id}
 }
 
 function change(u,b) {
@@ -190,9 +256,9 @@ function change(u,b) {
       check(c.live && l?.task,'请先发布带作业的课节',400)
       const now=Date.now()
       const result=run(`INSERT INTO reminders(uid,lid,sent)
-        SELECT m.uid,?,? FROM members m LEFT JOIN work w ON w.uid=m.uid AND w.lid=?
+        SELECT m.uid,?,? FROM members m JOIN progress p ON p.uid=m.uid AND p.lid=? LEFT JOIN work w ON w.uid=m.uid AND w.lid=?
         WHERE m.cid=? AND m.blocked=0 AND (w.state IS NULL OR w.state='需修改')
-        ON CONFLICT(uid,lid) DO UPDATE SET sent=excluded.sent WHERE reminders.sent<?`,l.id,now,l.id,c.id,now-86400000)
+        ON CONFLICT(uid,lid) DO UPDATE SET sent=excluded.sent WHERE reminders.sent<?`,l.id,now,l.id,l.id,c.id,now-86400000)
       return {count:result.changes}
     }
     if(b.action==='publish') {
@@ -236,7 +302,7 @@ function change(u,b) {
     run(`INSERT INTO work(uid,lid,answer,updated,submitted) VALUES(?,?,?,?,?) ON CONFLICT(uid,lid)
       DO UPDATE SET answer=excluded.answer,state='待批改',revision=revision+1,updated=excluded.updated,submitted=excluded.submitted`,u.id,l.id,field(b.answer,6000),now,now)
     run('DELETE FROM reminders WHERE uid=? AND lid=?',u.id,l.id)
-  } else check(b.action==='done' && !l.task)
+  } else check(b.action==='done')
   run('INSERT OR IGNORE INTO progress VALUES(?,?,?)',u.id,l.id,Date.now())
 }
 
@@ -296,6 +362,7 @@ async function api(req,res,b) {
   if(b.actor!==undefined) check(b.actor===u.id,'登录账号已切换，请刷新',409)
   if(b.action==='status') return {stamp:stamp(u)}
   if(b.action==='detail') return atomic(()=>detail(u,b),true)
+  if(b.action==='compose')return atomic(()=>compose(u,b))
   if(b.action==='join') limit('join'+u.id,15)
   return atomic(()=>{
     const result=change(u,b)||{}
@@ -312,7 +379,7 @@ async function api(req,res,b) {
     return result
   })
 }
-const files={'/course.mjs':['course.mjs','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/mountains.svg':['mountains.svg','image/svg+xml']}
+const files={'/reader.mjs':['reader.mjs','text/javascript'],'/editor.mjs':['editor.mjs','text/javascript'],'/course.mjs':['course.mjs','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/mountains.svg':['mountains.svg','image/svg+xml']}
 createServer(async(req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer')
   res.setHeader('Cache-Control','no-store')
@@ -333,9 +400,10 @@ createServer(async(req,res)=>{
     }
     check(req.headers['content-type']==='application/json' && req.headers['x-fuyao']==='1')
     let size=0,parts=[]
-    for await(const part of req){size+=part.length;check(size<=160000,'请求过大',413);parts.push(part)}
+    for await(const part of req){size+=part.length;check(size<=2200000,'请求过大',413);parts.push(part)}
     const body=JSON.parse(Buffer.concat(parts).toString())
-    check(body && typeof body.action==='string' && !Array.isArray(body) && Object.values(body).every(v=>['number','string','boolean'].includes(typeof v)),'参数错误',400)
+    check(body && typeof body.action==='string' && !Array.isArray(body) && Object.entries(body).every(([key,v])=> (body.action==='compose'&&key==='plan')||['number','string','boolean'].includes(typeof v)),'参数错误',400)
+    check(!body.due,'课程按个人进度学习，请刷新旧页面',400)
     res.end(JSON.stringify(await api(req,res,body)))
   } catch(e) {
     res.statusCode=e.status || (e instanceof SyntaxError?400:500)
