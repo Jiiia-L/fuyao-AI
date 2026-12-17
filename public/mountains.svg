@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 350" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#d8e9df"/><stop offset="1" stop-color="#fff3cf"/></linearGradient>
+<linearGradient id="mist"><stop stop-color="#eaf0df"/><stop offset=".28" stop-color="#eaf0df" stop-opacity=".97"/><stop offset=".7" stop-color="#eaf0df" stop-opacity="0"/></linearGradient>
+<filter id="paper"><feTurbulence baseFrequency=".54" numOctaves="3" stitchTiles="stitch"/></filter>
+<path id="pine" d="M0 0l-6 19 3-2-7 15 5-3-8 16 10-4v8h5v-8l10 4-7-15 5 2-7-15 4 2z"/>
+</defs>
+<path fill="url(#sky)" d="M0 0H1200V350H0z"/>
+<circle cx="932" cy="120" r="51" fill="#ef995e"/>
+<path fill="#fff7df" d="M697 113q60-5 78-10t47 2l95 7zM942 141l94-9 73 7z"/>
+<path fill="#abc9ba" d="M0 236L585 154 671 177 798 99 825 116 877 164 940 186 1041 136 1160 100 1200 140V350H0"/>
+<path fill="#82afa2" d="M0 255L482 178 537 199 616 154 665 178 694 171 779 211 847 195 952 202 1063 147 1090 149 1200 64V350H0"/>
+<path fill="#568f81" d="M0 294L520 214 615 231 714 178 756 190 820 227 934 248 1042 206 1099 151 1200 128V350H0"/>
+<path fill="#dce4c8" d="M575 250H1092L871 270 950 278 739 350H474Z"/>
+<path fill="#2b7165" d="M495 350V255L670 214 731 240 818 249 855 260 714 277 820 290 915 350ZM847 295L975 247 1034 235 1121 186 1200 157V350H695Z"/>
+<g fill="#154f48"><use href="#pine" x="1090" y="194"/><use href="#pine" x="1110" y="182"/><use href="#pine" x="1157" y="159"/><use href="#pine" x="1020" y="230"/><use href="#pine" x="999" y="238"/><path d="M749 350L915 291 1015 254 1117 208 1200 174V350Z"/></g>
+<g fill="#103e39" transform="translate(1100 200) scale(2)"><use href="#pine" x="4" y="15"/><use href="#pine" x="23" y="-9"/><use href="#pine" x="39" y="-31"/><path d="M-62 75L53 13V75Z"/></g>
+<g stroke="#244e43" fill="none" stroke-width="2.4" stroke-linecap="round"><path d="M649 102q13-1 19 8 3-11 16-15M691 74q9 0 13 6 3-8 11-10M727 95q7 0 10 5 3-7 9-8"/></g>
+<path fill="url(#mist)" d="M0 0H1200V350H0z"/>
+<path filter="url(#paper)" opacity=".13" d="M0 0H1200V350H0z"/>
+</svg>
