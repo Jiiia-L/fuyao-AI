@@ -1,6 +1,6 @@
 import {coursePlan,preparePlan,suggestedTitle,readHandout} from './course.mjs'
 import {lessonContent,announcement,isVideo,learnerFile,escapeHTML} from './reader.mjs'
-import {beginEditing,editorPage,editorSnapshot,editorUpdate,editStructure,saveCommand,appendHandout,cloneDocument} from './editor.mjs'
+import {beginEditing,editorPage,editorSnapshot,editorUpdate,editStructure,saveCommand,appendHandout,cloneDocument,draftFile} from './editor.mjs'
 const offline=false
 const app=document.querySelector('#app'), dialog=document.querySelector('dialog'), toast=document.querySelector('#toast')
 const esc=escapeHTML
@@ -136,7 +136,8 @@ function home(){
   const create=teacher?btn(icon('plus')+'新建课程','new','primary'):btn(icon('plus')+'加入课程','join','outline')
   const rows=courses.map(courseCard).join('')
   const blank=teacher?'写一段内容或粘贴一个链接，即可发布第一门课。':'请使用老师发来的邀请码加入课程。'
-  return `${banner}<div class="line course-heading"><div><h1>我的课程</h1>
+  const storageNote=offline?`<small>${tabStorage?'离线体验只在此标签页暂存，关闭前请下载草稿或学员版。':'浏览器未能暂存，刷新前请下载草稿或学员版。'}</small>`:''
+  return `${storageNote}${banner}<div class="line course-heading"><div><h1>我的课程</h1>
     <small>${teacher?courses.filter(c=>c.live).length+' 门已发布 · '+courses.filter(c=>!!c.draft||!c.lessons.length).length+' 门草稿':courses.length+' 门课程'}</small></div>${create}</div>
     <div class="dashboard ${pending.length?'with-inbox':''}"><div class="list">${rows||'<section class="zero">'+icon('book')+'<p>'+blank+'</p></section>'}</div>
     ${pending.length?`<section class="inbox">${heading((teacher?'待批改':'我的待办')+' · '+pending.length,btn('全部','go tasks'))}${taskList(pending.slice(0,4))}</section>`:''}</div>`
@@ -243,10 +244,7 @@ function previousReviews(lid,uid,revision) {
   return historyRows.filter(r=>r.lid===lid && r.uid===uid && r.revision<revision)
     .map(r=>`<details><summary>第 ${r.revision} 次提交 · ${r.state}</summary><article>${esc(r.answer)}</article><aside>${esc(r.feedback)}</aside></details>`).join('')
 }
-const memoryDrafts={}
-const draftStore=()=>offline?{
-  getItem:k=>memoryDrafts[k],setItem:(k,v)=>memoryDrafts[k]=v,removeItem:k=>delete memoryDrafts[k]
-}:localStorage
+const draftStore=()=>offline?tabDrafts:localStorage
 const draftPrefix=()=>['fuyao',demo?'demo':'live',user.id,''].join('-')
 const draftKey=(l,revision)=>draftPrefix()+[l.cid,l.id,revision||0,l.task].join('-')
 function draft(l){
@@ -308,7 +306,7 @@ function showEditor(course){
   if(!studio||studio.cid!==course?.id){
     studio=beginEditing(course,readStudioCache(course?.id))
   }
-  return editorPage(studio,course,offline)
+  return editorPage(studio,course,offline,offline&&!!tabStorage)
 }
 function isSplittable(){
   const rows=studio.doc.lessons
@@ -323,7 +321,7 @@ function typeInEditor(key,value){
   editorUpdate(studio,key,value)
   storeStudio()
   const label=document.querySelector('#autosave')
-  if(label)label.textContent=studio.unsaved?'无法暂存，请手动存草稿':offline?'仅本页暂存':'已暂存到此浏览器'
+  if(label)label.textContent=studio.unsaved?'无法暂存，请手动存草稿':offline?(tabStorage?'已暂存到此标签页':'仅本页有效，请下载草稿'):'已暂存到此浏览器'
   const countLabel=document.querySelector('#wordCount')
   if(countLabel)countLabel.textContent=studio.doc.lessons[studio.index].body.length+' 字'
   const mark=document.querySelector('[data-outline="'+studio.index+'"]')
@@ -339,16 +337,22 @@ async function studioAction(op,at,fields){
     studio=null
     return go('home')
   }
+  if(op==='backup'){
+    downloadFile((safeFilename(studio.doc.title)||'未命名课程')+'-草稿.json',draftFile(studio.doc),'application/json;charset=utf-8')
+    dialog.close()
+    return flash('已生成草稿，下次用「导入讲义」继续编辑')
+  }
   if(op==='more'){
     return modal('更多操作',`<div class="stack">
      ${btn('复制为新课','studio clone','outline')}
+     ${offline?'':btn('下载草稿','studio backup','outline')}
      ${studio.changed?btn('放弃本地修改','studio reset','outline'):''}
      ${c?.draft&&c.lessons.length?btn('撤销未发布的修改','discard '+c.id,'outline'):''}
      </div>`)
   }
   if(op==='import'){
-    if(!fields)return modal('导入讲义',`<p>支持 TXT、Markdown 和本平台学员版 HTML。用二级标题、第一讲和第二讲等标题，或单独一行 --- 分节。</p>
-      <label class="file-pick">选择讲义<input type="file" id="handout" accept=".txt,.md,.markdown,.html,.htm"></label>
+    if(!fields)return modal('导入讲义',`<p>支持 TXT、Markdown、本平台的草稿 JSON 和学员版 HTML。用二级标题、第一讲和第二讲等标题，或单独一行 --- 分节。</p>
+      <label class="file-pick">选择讲义<input type="file" id="handout" accept=".txt,.md,.markdown,.html,.htm,.json"></label>
       <form data-action="studio import"><textarea name="text" rows="8" required aria-label="讲义正文" placeholder="# 课程名&#10;## 第一节&#10;课程内容&#10;## 第二节&#10;课程内容"></textarea>
       <input name="filename" type="hidden">
       ${submit(studio.doc.lessons.length>1||row.body||row.title||row.resource||row.task?'追加到课程':'导入课程')}</form>`)
@@ -586,7 +590,7 @@ async function execute(command,fields) {
   try {
     if(action==='submit') draftStore().removeItem(draftKey(l,l.revision))
     if(action==='logout'){
-      const store=offline?memoryDrafts:draftStore()
+      const store=offline?tabDrafts.values:draftStore()
       for(const k of Object.keys(store))if(k.startsWith(draftPrefix()))draftStore().removeItem(k)
     }
   } catch {}
@@ -639,7 +643,7 @@ document.addEventListener('change',async e=>{
     const text=await file.text()
     if(!dialog.contains(e.target))return
     const field=dialog.querySelector('[name=text]')
-    const book=/\.html?$/i.test(file.name)
+    const book=/\.(?:html?|json)$/i.test(file.name)
     field.value=text
     field.hidden=book
     field.readOnly=book

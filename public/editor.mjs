@@ -91,9 +91,34 @@ export function parseWorkbook(source) {
   return preparePlan(doc)
 }
 
+// Project only authored text. Unfinished drafts may have blank names, invalid links
+// or an empty last lesson, and must stay editable without publishing first.
+function editableCopy(doc){
+  function field(value){
+    if(typeof value!=='string'||value.includes('\0'))throw Error('草稿文件包含无效的文字')
+    return value
+  }
+  if(!Array.isArray(doc?.lessons)||!doc.lessons.length||doc.lessons.length>300)
+    throw Error('草稿的课节数量无效')
+  return {title:field(doc.title),notice:field(doc.notice),
+    lessons:doc.lessons.map(l=>({title:field(l?.title),body:field(l.body),
+      resource:field(l.resource),task:field(l.task)}))}
+}
+export function draftFile(doc){
+  const draft=editableCopy(doc)
+  if(JSON.stringify(draft.lessons).length>500000)throw Error('草稿过长，请先拆分为多门课')
+  return JSON.stringify({format:'fuyao-draft-v1',...draft})
+}
+function readDraft(source){
+  let data
+  try{data=JSON.parse(source)}catch{}
+  if(data?.format!=='fuyao-draft-v1')throw Error('请选择扶摇课堂下载的草稿 JSON')
+  return editableCopy(data)
+}
+
 export function appendHandout(state,source,filename) {
   const file=/\.html?$/i.test(filename||'')
-  const pack=file?parseWorkbook(source):readHandout(source,filename)
+  const pack=file?parseWorkbook(source):/\.json$/i.test(filename||'')?readDraft(source):readHandout(source,filename)
   const doc=state.doc
   const first=doc.lessons[0]
   const blank=doc.lessons.length===1&&first.id<0&&![first.title,first.body,first.task,first.resource].some(Boolean)
@@ -160,20 +185,20 @@ function previewPage(state) {
     </section></div>`
 }
 
-export function editorPage(state,course,offline) {
+export function editorPage(state,course,offline,recoverable=false) {
   const {doc,index,preview}=state
   const row=doc.lessons[index]
   const multi=doc.lessons.length>1
   const fixed=state.protected.has(row.id)
   const extra=state.optional[row.id]||{}
   const publishing=course?.live?'发布更新':'发布课程'
-  const saved=state.unsaved?'浏览器无法暂存，请手动存草稿':state.recovered?'已恢复上次编辑':state.changed?(offline?'仅本页暂存':'已暂存到此浏览器'):''
+  const saved=state.unsaved?'浏览器无法暂存，请手动存草稿':state.recovered?'已恢复上次编辑':state.changed?(offline?(recoverable?'已暂存到此标签页':'仅本页有效'):'已暂存到此浏览器'):''
   const header=`<div class="editor-tools">
     <div class="row">${control(preview?'← 继续编辑':'← 我的课程',preview?'back':'home','return')}
     <small id="autosave" aria-live="polite">${saved}</small></div>
     <div class="row">
       ${!preview?control('预览','preview'):''}
-      ${!preview&&!offline?control('存草稿','draft','outline'):''}
+      ${preview?'':offline?control('下载草稿','backup','outline'):control('存草稿','draft','outline')}
       ${control(publishing,'publish','primary')}
     </div>
   </div>`
@@ -206,6 +231,6 @@ export function editorPage(state,course,offline) {
     ${state.showNotice?`<label>课程公告<textarea data-write="notice" rows="2" maxlength="1200">${escapeHTML(doc.notice)}</textarea></label>`:''}
     ${state.removed?`<div class="row undo">已移除「${escapeHTML(suggestedTitle(state.removed.item,state.removed.at))}」${control('撤销','undo')}</div>`:''}
     <div class="editor-layout ${multi?'':'solo'}">${multi?outline(state):''}${editing}</div>
-    <div class="editor-foot"><small>${offline?'离线体验 · 刷新页面会重置课程。发布后可下载学员版。':course?.live?'发布更新前，学员仍看到原内容。':'发布后才能邀请学员。'}</small><small id="wordCount">${row.body.length} 字</small></div>
+    <div class="editor-foot"><small>${offline?(recoverable?'离线体验 · 关闭前请下载草稿或学员版。':'浏览器未能暂存，刷新前请下载草稿。'):course?.live?'发布更新前，学员仍看到原内容。':'发布后才能邀请学员。'}</small><small id="wordCount">${row.body.length} 字</small></div>
   </div>`
 }

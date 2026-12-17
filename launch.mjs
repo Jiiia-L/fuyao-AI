@@ -14,7 +14,7 @@ const lines=createInterface({input:server.stdout})
 lines.on('line',line=>{
   console.log(line)
   const url=line.match(/http:\/\/127\.0\.0\.1:\d+$/)?.[0]
-  if(url && process.platform==='darwin'){
+  if(url && process.platform==='darwin' && process.env.FUYAO_NO_OPEN!=='1'){
     const browser=spawn('/usr/bin/open',[url])
     browser.on('error',()=>console.log('请在浏览器打开上方网址'))
   }

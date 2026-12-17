@@ -22,3 +22,15 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/qa"
           "$RUNNER_TEMP/qa/bin/python" -m pip install playwright==1.55.0
           "$RUNNER_TEMP/qa/bin/python" scripts/browser_check.py
+  mac-launchers:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify both command launchers and restart with a temporary home
+        run: python3 scripts/launcher_check.py

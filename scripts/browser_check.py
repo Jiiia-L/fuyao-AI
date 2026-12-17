@@ -42,9 +42,23 @@ def check(page, url, folder, offline):
     assert not page.locator('input[type="datetime-local"]').count()
     page.get_by_label("课程名称", exact=True).fill("两分钟读懂配色")
     page.get_by_label("学习内容", exact=True).fill("只保留一个强调色。")
-    if not offline:
-        page.reload()
-        expect(page.get_by_label("学习内容", exact=True)).to_have_value("只保留一个强调色。")
+    page.reload()
+    expect(page.get_by_label("学习内容", exact=True)).to_have_value("只保留一个强调色。")
+    expect(page.get_by_label("课程名称", exact=True)).to_have_value("两分钟读懂配色")
+    if offline:
+        with page.expect_download() as result:
+            button(page, "下载草稿").click()
+        draft = folder / "draft.json"
+        result.value.save_as(draft)
+        fresh = page.context.new_page()
+        fresh.goto(url)
+        button(fresh, "新建课程").click()
+        button(fresh, "导入讲义").click()
+        fresh.locator("#handout").set_input_files(draft)
+        expect(fresh.locator('[name="filename"]')).to_have_value("draft.json")
+        button(fresh, "导入课程").click()
+        expect(fresh.get_by_label("学习内容", exact=True)).to_have_value("只保留一个强调色。")
+        fresh.close()
     button(page, "发布课程").click()
     expect(page.locator("dialog")).to_contain_text("课程已发布")
     with page.expect_download() as result:
@@ -63,6 +77,8 @@ def check(page, url, folder, offline):
     expect(page.locator(".reading")).to_contain_text("只保留一个强调色。")
     button(page, "标记为已学完").click()
     expect(page.locator(".reading")).to_contain_text("已结课")
+    page.reload()
+    expect(page.locator(".reading")).to_contain_text("已结课")
     button(page, "切换教师").click()
     button(page, "新建课程").click()
     button(page, "导入讲义").click()
@@ -78,6 +94,8 @@ def check(page, url, folder, offline):
     button(page, "切换到学员并进入此课").click()
     button(page, "学完，下一节 →").click()
     page.get_by_label("我的答案").fill("粗体突出重点")
+    page.reload()
+    expect(page.get_by_label("我的答案")).to_have_value("粗体突出重点")
     button(page, "提交作业").click()
     expect(page.locator(".reading")).to_contain_text("待批改")
     button(page, "切换教师").click()
@@ -89,6 +107,7 @@ def check(page, url, folder, offline):
     button(page, "我的作业").click()
     page.locator("#queue .item").filter(has_text="字体").click()
     expect(page.locator(".reading")).to_contain_text("很好")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
 
 

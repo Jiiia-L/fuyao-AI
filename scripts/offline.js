@@ -1,5 +1,35 @@
-// In-memory rehearsal. All roles share a single dataset until the page reloads.
+// Keep the rehearsal within this tab and this file. Browsers that disallow
+// sessionStorage on file: URLs continue to work in memory, with explicit warnings.
+const tabKey='fuyao-offline-v4-'+location.pathname
+let tabStorage
 let identity=sample.teacher
+let firstDrafts={}
+try{
+  tabStorage=sessionStorage
+  const saved=JSON.parse(tabStorage.getItem(tabKey)||'null')
+  if(saved&&Array.isArray(saved.courses)&&Array.isArray(saved.history)){
+    sample.courses=saved.courses
+    sample.history=saved.history
+    identity=saved.teacher?sample.teacher:sample.student
+  }
+  firstDrafts=JSON.parse(tabStorage.getItem(tabKey+'-notes')||'{}')||{}
+}catch{tabStorage=null}
+function keepInTab(key,data){
+  if(!tabStorage)return
+  try{
+    tabStorage.setItem(key,JSON.stringify(data))
+  }catch{
+    tabStorage=null
+    flash('浏览器无法继续暂存。刷新前请下载草稿或学员版。')
+  }
+}
+const tabDrafts={
+  values:firstDrafts,
+  getItem(key){return this.values[key]},
+  setItem(key,value){this.values[key]=value;keepInTab(tabKey+'-notes',this.values)},
+  removeItem(key){delete this.values[key];keepInTab(tabKey+'-notes',this.values)}
+}
+keepInTab(tabKey+'-notes',firstDrafts)
 const code=()=>Math.random().toString(36).slice(2,12).toUpperCase()
 const learner=2
 const clone=value=>JSON.parse(JSON.stringify(value))
@@ -18,6 +48,13 @@ function offlineCourses(){
   }))
 }
 async function api(action,p={}){
+  const result=await offlineAction(action,p)
+  if(action!=='load'&&action!=='detail'){
+    keepInTab(tabKey,{courses:sample.courses,history:sample.history,teacher:!!identity?.teacher})
+  }
+  return result
+}
+async function offlineAction(action,p){
   if(action==='load')return identity?{user:identity,demo:true,courses:clone(offlineCourses())}:{demo:true}
   if(action==='demo'){identity=p.teacher?sample.teacher:sample.student;return {}}
   if(action==='logout'){identity=null;return {}}

@@ -105,12 +105,20 @@ export function readHandout(text,filename='') {
   if(!raw||raw.includes('\0')||raw.includes('\uFFFD'))throw Error('讲义为空或编码不正确，请使用 UTF-8 文本')
   const lines=raw.split('\n')
   let title=filename.replace(/\.(md|txt|markdown)$/i,'')
-  const heads=lines.filter(x=>/^#\s+\S/.test(x))
+  let codeFence=''
+  const outside=lines.filter(line=>{
+    const marker=line.trim().match(/^(`{3,}|~{3,})/)?.[1]
+    if(!marker)return !codeFence
+    if(!codeFence)codeFence=marker
+    else if(marker.startsWith(codeFence))codeFence=''
+    return false
+  })
+  const heads=outside.filter(x=>/^#\s+\S/.test(x))
   if(heads.length===1 && lines[0]===heads[0])title=lines.shift().replace(/^#\s+/,'').trim()
   const multi=heads.length>1
-  const hasSections=lines.some(x=>/^##\s+\S/.test(x))
+  const hasSections=outside.some(x=>/^##\s+\S/.test(x))
   const numbered=/^第[一二三四五六七八九十百零〇两0-9]+[讲课节][\s.：:、｜|·-]+\S/
-  const useNumbers=!multi&&!hasSections&&lines.filter(x=>numbered.test(x)).length>1
+  const useNumbers=!multi&&!hasSections&&outside.filter(x=>numbered.test(x)).length>1
   const lessons=[]
   let heading='',body=[],fence=''
   function flush(){

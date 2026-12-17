@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import {readHandout,preparePlan} from './public/course.mjs'
-import {beginEditing,editorSnapshot,editorUpdate,editorPage,appendHandout,editStructure,saveCommand,cloneDocument,parseWorkbook} from './public/editor.mjs'
+import {beginEditing,editorSnapshot,editorUpdate,editorPage,appendHandout,editStructure,saveCommand,cloneDocument,parseWorkbook,draftFile} from './public/editor.mjs'
 import {lessonContent,learnerFile} from './public/reader.mjs'
 const inputCount=state=>(editorPage(state,null,false).match(/data-write=/g)||[]).length
 
@@ -29,6 +29,9 @@ test('导入讲义：中文、Markdown、纯文本分节；代码块中的标记
   assert.equal(s.doc.lessons[1].title,'找例子')
   assert.match(s.doc.lessons[1].body,/原样保留/)
   assert.equal(readHandout('第一讲 动词\n使用动词\n第二讲 名词\n使用名词').lessons.length,2)
+  const fenced=readHandout('# 代码教学\n第一讲 说明\n~~~bash\n# shell 注释\n## 示例\n~~~\n第二讲 练习\n写下观察')
+  assert.equal(fenced.title,'代码教学')
+  assert.equal(fenced.lessons.length,2)
   assert.equal(readHandout('第一行\n\n第二行').lessons.length,1)
   assert.equal(readHandout('1\r\n---\r\n2').lessons.length,2)
   const before=JSON.stringify(s.doc)
@@ -83,4 +86,29 @@ test('只接收安全的链接和一致的课节编号',()=>{
   assert.throws(()=>preparePlan({...doc,lessons:[{...doc.lessons[0],due:1234}]}))
   assert.throws(()=>preparePlan({...doc,lessons:[{...doc.lessons[0],id:11}]}))
   assert.equal(preparePlan(doc).lessons[0].body,'')
+})
+
+test('离线草稿：允许半成品重开，过滤身份、旧课节编号和答卷，损坏文件不覆盖当前编辑',()=>{
+  const s=beginEditing()
+  s.doc.code='PRIVATE-CODE'
+  const row=s.doc.lessons[0]
+  row.id=77
+  row.body='第一版'
+  row.resource='https://'
+  row.answer='PRIVATE-ANSWER'
+  row.task='待补充'
+  editStructure(s,'add')
+  const raw=draftFile(s.doc)
+  assert.doesNotMatch(raw,/PRIVATE-|77/)
+  const reloaded=beginEditing()
+  assert.equal(appendHandout(reloaded,raw,'备课.json'),2)
+  assert.equal(reloaded.doc.title,'')
+  assert.equal(reloaded.doc.lessons[0].resource,'https://')
+  assert.equal(reloaded.doc.lessons[0].body,'第一版')
+  assert.equal(reloaded.doc.lessons[0].id,-1)
+  const before=JSON.stringify(reloaded.doc)
+  for(const text of ['broken','{}','{"format":"fuyao-draft-v1","lessons":[null]}']){
+    assert.throws(()=>appendHandout(reloaded,text,'草稿.json'))
+  }
+  assert.equal(JSON.stringify(reloaded.doc),before)
 })
