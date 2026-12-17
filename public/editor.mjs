@@ -24,13 +24,17 @@ export function beginEditing(course,cache) {
     changed:!!saved,recovered:!!saved,request:saved?cache.request:null,preview:false,
     protected:new Set(course?.progress?.map(p=>p.lid)||[]),
     original:course?.lessons||[],
-    showNotice:!!doc.notice,removed:null,source:false,raw:null
+    showNotice:!!doc.notice,removed:null,source:!!(saved&&cache.source),
+    raw:saved&&cache.source&&typeof cache.raw==='string'?cache.raw:null,
+    savedAt:(saved?cache.savedAt:course?.draft?.savedAt)||0,
+    localOnly:!!saved
   }
 }
 
 export function editorSnapshot(state){
   const {cid,version,edit,index,doc,request}=state
-  return {cid,version,edit,index,doc,request}
+  return {cid,version,edit,index,doc,request,savedAt:state.savedAt,writing:state.writing,
+    source:state.source,raw:state.source?state.raw:undefined}
 }
 export function editorUpdate(state,key,value){
   const doc=state.doc
@@ -182,6 +186,7 @@ function previewPage(state) {
 
 
 const glyphs={
+  picture:'M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2zM3 17l5-5 4 4 4-5 5 6M15 8a1 1 0 11-2 0 1 1 0 012 0',
   video:'M3 5h12v14H3zM15 10l6-4v12l-6-4',
   link:'M10 13a5 5 0 007 .4l3-3a5 5 0 00-7-7l-2 2M14 11a5 5 0 00-7-.4l-3 3a5 5 0 007 7l2-2',
   undo:'M8 4L3 9l5 5M3 9h11a6 6 0 110 12h-4',
@@ -211,7 +216,8 @@ function toolbar(source){
       ${command('strike','删除线','<s>S</s>')}
       ${command('ul','无序列表')}${command('ol','有序列表')}${command('quote','引用')}
       ${command('code','代码块')}${command('link','插入链接','','⌘ / Ctrl K')}
-      <i></i>${command('video','插入视频',glyph('video')+' 视频')}
+      <i></i>${command('picture','插入图片',glyph('picture')+' 图片')}
+      ${command('video','插入视频',glyph('video')+' 视频')}
     </div>
     ${control(source?'富文本':'Markdown','mode','mode-switch','title="切换编辑方式"')}
   </div>`
@@ -227,17 +233,27 @@ export function indexHTML(state){
     </div>`
   }).join('')
 }
+export function saveLabel(state,offline){
+  if(state.adding)return '正在插入素材…'
+  if(state.stale)return '出现版本冲突，请保留副本'
+  if(state.saving)return '正在保存草稿…'
+  if(state.unsaved)return '保存未完成，请下载草稿'
+  if(state.saveError)return '已存本机 · 同步失败'
+  if(!state.savedAt)return state.recovered?'已恢复上次编辑':''
+  const time=new Date(state.savedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+  return (offline?'草稿已存本机':state.localOnly?'草稿已存本机':'草稿已存课堂')+' · '+time
+}
 export function editorPage(state,course,offline,recoverable=false) {
   const {doc,preview,source}=state
   const publishing=course?.live?'发布更新':'发布课程'
-  const saved=state.unsaved?'未能暂存，请下载草稿':state.recovered?'已恢复上次编辑':state.changed?(offline?(recoverable?'已暂存到此标签页':'仅本页有效'):'已暂存到此浏览器'):''
+  const saved=saveLabel(state,offline)
   const header=`<div class="editor-tools">
     <div class="row">${control(glyph('back')+(preview?'继续编辑':'我的课程'),preview?'back':'home','return')}
-    <small id="autosave" aria-live="polite">${saved}</small></div>
+    <small id="autosave" aria-live="polite">${escapeHTML(saved)}</small></div>
     <div class="row">
       ${preview?'':control(glyph('more'),'more','more-actions','aria-label="更多" title="更多"')}
       ${preview?'':control(glyph('eye')+'预览','preview','preview-btn')}
-      ${preview?'':offline?control('下载草稿','backup','outline'):control('存草稿','draft','outline')}
+      ${preview?'':control('保存草稿','draft','outline','title="保存草稿 · ⌘ / Ctrl S"')}
       ${control(publishing,'publish','primary')}
     </div>
   </div>`
@@ -259,7 +275,7 @@ export function editorPage(state,course,offline,recoverable=false) {
         ${state.showNotice?`<label>课程公告<textarea data-write="notice" rows="2" maxlength="1200">${escapeHTML(doc.notice)}</textarea></label>`:''}
         ${body}
       </div>
-      <div class="editor-foot"><small>${offline?(recoverable?'关闭前请下载草稿或学员版。':'浏览器未能暂存，请下载草稿。'):course?.live?'发布更新后，学员将看到新版内容。':'小节标题会自动生成目录。'}</small><small id="wordCount">${doc.lessons.reduce((n,l)=>n+l.body.length,0)} 字</small></div>
+      <div class="editor-foot"><small>${offline?(recoverable?'在同一浏览器打开原文件即可续写。换设备前请下载草稿。':'浏览器无法持久保存，请到「更多」下载草稿。'):course?.live?'发布更新后，学员将看到新版内容。':'小节标题会自动生成目录。'}</small><small id="wordCount">${doc.lessons.reduce((n,l)=>n+l.body.length,0)} 字</small></div>
     </div>
   </div>`
 }

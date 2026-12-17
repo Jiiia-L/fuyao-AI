@@ -1,34 +1,47 @@
-// Keep the rehearsal within this tab and this file. Browsers that disallow
-// sessionStorage on file: URLs continue to work in memory, with explicit warnings.
-const tabKey='fuyao-offline-v6-'+location.pathname
-let tabStorage
-let identity=sample.teacher
-let firstDrafts={}
+// One persistent classroom per file. The active role stays private to each tab.
+// Keep drafts in separate keys so another tab cannot erase unrelated courses.
+const tabKey='fuyao-offline-v7-'+location.pathname
+const notesPrefix=tabKey+'-note-'
+let tabStorage,session,identity=sample.teacher,firstDrafts={}
+let classroomStored=false
+try{session=sessionStorage}catch{}
 try{
-  tabStorage=sessionStorage
-  const saved=JSON.parse(tabStorage.getItem(tabKey)||'null')
-  if(saved&&Array.isArray(saved.courses)){
-    sample.courses=saved.courses
-    identity=saved.teacher?sample.teacher:sample.student
-  }
-  firstDrafts=JSON.parse(tabStorage.getItem(tabKey+'-notes')||'{}')||{}
+  tabStorage=localStorage
+  tabStorage.setItem(tabKey+'-probe','1')
+  tabStorage.removeItem(tabKey+'-probe')
 }catch{tabStorage=null}
-function keepInTab(key,data){
-  if(!tabStorage)return
-  try{
-    tabStorage.setItem(key,JSON.stringify(data))
-  }catch{
-    tabStorage=null
-    flash('浏览器无法继续暂存。刷新前请下载草稿或学员版。')
+try{
+  const previous='fuyao-offline-v6-'+location.pathname
+  const saved=JSON.parse(tabStorage?.getItem(tabKey)||session?.getItem(tabKey)||session?.getItem(previous)||'null')
+  if(saved&&Array.isArray(saved.courses))sample.courses=saved.courses
+  classroomStored=!!tabStorage
+  if(session?.getItem(tabKey+'-role')==='student')identity=sample.student
+  firstDrafts=JSON.parse(session?.getItem(previous+'-notes')||'{}')||{}
+  const store=tabStorage||session
+  for(const k of Object.keys(store||{})){
+    if(k.startsWith(notesPrefix))firstDrafts[k.slice(notesPrefix.length)]=store.getItem(k)
   }
+}catch{tabStorage=null}
+function keepLocal(key,data){
+  if(tabStorage){
+    try{tabStorage.setItem(key,data);return true}catch{}
+  }
+  try{session?.setItem(key,data)}catch{}
+  return false
 }
 const tabDrafts={
   values:firstDrafts,
   getItem(key){return this.values[key]},
-  setItem(key,value){this.values[key]=value;keepInTab(tabKey+'-notes',this.values)},
-  removeItem(key){delete this.values[key];keepInTab(tabKey+'-notes',this.values)}
+  setItem(key,value){
+    this.values[key]=value
+    return keepLocal(notesPrefix+key,value)
+  },
+  removeItem(key){
+    delete this.values[key]
+    tabStorage?.removeItem(notesPrefix+key)
+    session?.removeItem(notesPrefix+key)
+  }
 }
-keepInTab(tabKey+'-notes',firstDrafts)
 const code=()=>Math.random().toString(36).slice(2,12).toUpperCase()
 const learner=2
 const clone=value=>JSON.parse(JSON.stringify(value))
@@ -45,9 +58,19 @@ function offlineCourses(){
   }))
 }
 async function api(action,p={}){
+  if(action!=='load'&&action!=='demo'&&tabStorage){
+    const latest=JSON.parse(tabStorage.getItem(tabKey)||'null')
+    if(latest?.courses&&classroomStored){
+      sample.courses=latest.courses
+      lastLesson=Math.max(lastLesson,...sample.courses.flatMap(c=>c.lessons.map(l=>l.id)))
+    }
+  }
   const result=await offlineAction(action,p)
-  if(action!=='load'){
-    keepInTab(tabKey,{courses:sample.courses,teacher:!!identity?.teacher})
+  if(action==='demo'){
+    try{session?.setItem(tabKey+'-role',identity.teacher?'teacher':'student')}catch{}
+  }else if(action!=='load'){
+    classroomStored=keepLocal(tabKey,JSON.stringify({courses:sample.courses}))
+    if(!classroomStored)flash('课堂只能在本页使用，离开前请下载备份')
   }
   return result
 }
@@ -59,7 +82,8 @@ async function offlineAction(action,p){
   if(!identity||!allowed.includes(action))throw Error('不支持此操作')
   if(action==='compose'){
     const existing=sample.courses.find(x=>x.id===p.cid)
-    if(existing&&(existing.edit!==p.edit||existing.version!==p.version))throw Error('课程已更新，请重新读取')
+    if(p.cid&&(!existing||existing.edit!==p.edit||existing.version!==p.version))
+      throw Object.assign(Error('课程已更新，请先另存副本'),{status:409})
     const id=existing?.id||Math.max(0,...sample.courses.map(c=>c.id))+1
     const c=existing||{id,code:code(),version:0,edit:0,students:[],lessons:[],progress:[]}
     const plan=preparePlan(p.plan,c.lessons)

@@ -27,7 +27,7 @@ export function materialUrl(raw) {
 export function suggestedTitle(l,index) {
   if(l.title?.trim())return l.title.trim()
   const line=l.body?.trim().split('\n')[0].replace(/^#+\s*/, '')
-  if(line&&!/^https?:/i.test(line))return Array.from(line).slice(0,24).join('')
+  if(line&&!/^(?:https?:|!\[)/i.test(line))return Array.from(line).slice(0,24).join('')
   return '第 '+(index+1)+' 课'
 }
 
@@ -35,7 +35,7 @@ export function preparePlan(doc,original=[],publish=true) {
   if(!Array.isArray(doc?.lessons))throw Error('请检查课程内容')
   const title=cleanText(doc.title,80,'课程名称')
   const notice=cleanText(doc.notice??'',1200,'公告')
-  if(!title)throw Error('请给课程起个名字')
+  if(publish&&!title)throw Error('请给课程起个名字')
   if(publish&&!doc.lessons.length)throw Error('请添加学习内容')
   if(doc.lessons.length>300)throw Error('每门课最多 300 节，请拆分课程')
   const existing=new Set(original.map(x=>x.id))
@@ -47,10 +47,11 @@ export function preparePlan(doc,original=[],publish=true) {
     if(l.due)throw Error('课节不设置截止时间，请刷新旧页面')
     const heading=cleanText(l.title??'',80,label+'标题')
     let body=cleanText(l.body??'',20000,label+'正文')
+    if(!publish)body=l.body??''
     const link=cleanText(l.resource??'',6000,label+'链接')
     let resource=materialUrl(link)
     if(link&&!resource)throw Error(label+'请填写有效的 HTTPS 链接')
-    if(!link && /^https?:\/\/\S+$/i.test(body)){
+    if(publish&&!link && /^https?:\/\/\S+$/i.test(body)){
       resource=materialUrl(body)
       if(!resource || resource.length>6000)throw Error(label+'请填写有效的 HTTPS 链接')
       body=''
@@ -149,11 +150,26 @@ export function readHandout(text,filename='') {
   return {title,lessons}
 }
 
-// Portable course videos are referenced by a content token, never by a local path.
-export function clipIds(lessons){
-  const ids=new Set()
-  for(const {body} of lessons){
-    if(!body?.includes('clip:'))continue
+// Only standalone Markdown media blocks outside code fences grant file access.
+// Preserve the v6 video syntax. Images use Markdown alt text as the caption.
+export function imageBlock(line){
+  const m=line.trim().match(/^!\[([^\]\n]{0,300})\]\((.+)\)$/)
+  if(!m)return null
+  if(/^image:[a-f0-9]{32}$/.test(m[2]))return {url:m[2],alt:m[1]}
+  if(m[1]==='视频')return null
+  const url=materialUrl(m[2])
+  return url?{url,alt:m[1]}:null
+}
+export function imageMarkup(url,alt=''){
+  let label=alt.replace(/[\r\n]/g,' ').replaceAll(']','］').trim().slice(0,300)
+  if(label==='视频'&&url.startsWith('https:'))label='视频配图'
+  return '!['+label+']('+url+')'
+}
+export function mediaRefs(lessons){
+  const refs=new Map()
+  for(const item of lessons){
+    const body=item?.body
+    if(typeof body!=='string'||!/(clip|image):/.test(body))continue
     let fence=''
     for(const line of body.split('\n')){
       const marker=line.trim().match(/^(`{3,}|~{3,})/)?.[1]
@@ -163,11 +179,35 @@ export function clipIds(lessons){
         continue
       }
       if(fence)continue
-      const film=mediaBlock(line)
-      if(film.startsWith('clip:'))ids.add(film.slice(5))
+      const url=mediaBlock(line)||imageBlock(line)?.url
+      if(!url||!/^(?:clip|image):/.test(url))continue
+      const [prefix,id]=url.split(':')
+      const kind=prefix==='clip'?'video':'image'
+      if(refs.has(id)&&refs.get(id)!==kind)throw Error('同一份素材不能同时用作图片和视频')
+      refs.set(id,kind)
     }
   }
-  return [...ids]
+  return refs
+}
+export function clipIds(lessons){return [...mediaRefs(lessons).keys()]}
+export function validImageHeader(bytes,type){
+  const at=(offset,...values)=>values.every((v,i)=>bytes[i+offset]===v)
+  if(type==='image/png')return at(0,137,80,78,71,13,10,26,10)&&at(12,73,72,68,82)
+  if(type==='image/jpeg')return at(0,255,216,255)&&bytes.length>=12
+  if(type==='image/gif')return at(0,71,73,70,56)&&(bytes[4]===55||bytes[4]===57)&&bytes[5]===97
+  if(type==='image/webp')return at(0,82,73,70,70)&&at(8,87,69,66,80)&&at(12,86,80,56)
+  return false
+}
+export function checkBudget(totals,kind,size){
+  if(kind==='image'){
+    if(size>8*1024*1024)throw Error('单张图片请控制在 8 MB 以内')
+    if((totals.image+=size)>16*1024*1024)throw Error('每门课的本地图片合计最多 16 MB，大图可以使用 HTTPS 图片链接')
+  }else videoBudget(totals.video+=size)
+}
+export function dataType(data,kind){
+  if(typeof data!=='string')return ''
+  const type=data.match(/^data:(video\/(?:mp4|webm)|image\/(?:png|jpeg|gif|webp));base64,[A-Za-z0-9+/]+=*$/)?.[1]
+  return type?.startsWith(kind+'/')?type:''
 }
 export function validVideoHeader(bytes,type){
   if(type==='video/mp4')return bytes.length>=12&&bytes[4]===102&&bytes[5]===116&&bytes[6]===121&&bytes[7]===112

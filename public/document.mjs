@@ -1,4 +1,4 @@
-import {materialUrl,mediaBlock} from './course.mjs'
+import {materialUrl,mediaBlock,imageBlock,imageMarkup} from './course.mjs'
 import {escapeHTML,proseBlocks,isVideo} from './reader.mjs'
 
 function includeHeading(doc,row,i){
@@ -120,6 +120,11 @@ export function textOfEditor(root){
       }
       flush()
       if(tag==='FIGURE'){
+        if(node.dataset.picture){
+          const markup=imageMarkup(node.dataset.picture,node.dataset.alt)
+          if(imageBlock(markup))emit(markup,node)
+          continue
+        }
         const film=mediaBlock('![视频]('+(node.dataset.film||'')+')')
         if(film)emit('![视频]('+film+')',node)
         continue

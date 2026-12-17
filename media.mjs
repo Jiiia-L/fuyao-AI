@@ -1,6 +1,6 @@
-import {clipIds,validVideoHeader,videoBudget} from './public/course.mjs'
+import {mediaRefs,validVideoHeader,validImageHeader,checkBudget,dataType} from './public/course.mjs'
 
-function requireMedia(ok,message='视频格式无效',status=400){
+function requireMedia(ok,message='素材格式无效',status=400){
   if(!ok)throw Object.assign(Error(message),{status})
 }
 export function mediaLibrary(db){
@@ -13,31 +13,46 @@ export function mediaLibrary(db){
     JOIN members m ON m.cid=c.id
     WHERE c.live=1 AND m.blocked=0 AND m.uid=? AND c.owner=? AND instr(l.body,?)>0`)
   function save(owner,lessons,files={}){
-    let total=0
-    const ids=clipIds(lessons)
-    requireMedia(files&&typeof files==='object'&&!Array.isArray(files)&&Object.keys(files).every(id=>ids.includes(id)))
-    for(const id of ids){
+    const totals={image:0,video:0}
+    let refs
+    try{refs=mediaRefs(lessons)}catch(e){requireMedia(false,e.message)}
+    requireMedia(files&&typeof files==='object'&&!Array.isArray(files)&&Object.keys(files).every(id=>refs.has(id)),'素材与正文不匹配')
+    for(const [id,kind] of refs){
       const record=meta.get(id)
+      const name=kind==='image'?'图片':'视频'
+      let size
       if(record){
-        requireMedia(record.owner===owner,'此视频不可用，请重新插入',403)
-        total+=record.size
+        requireMedia(record.owner===owner,'此'+name+'不可用，请重新插入',403)
+        requireMedia(record.mime.startsWith(kind+'/'),'素材格式不匹配')
+        size=record.size
       }else{
         const encoded=files[id]
-        requireMedia(typeof encoded==='string','找不到本地视频，请重新插入')
-        const m=encoded.match(/^data:(video\/(?:mp4|webm));base64,/)
-        requireMedia(m)
-        const bytes=Buffer.from(encoded.slice(m[0].length),'base64')
-        requireMedia(validVideoHeader(bytes,m[1]))
-        total+=bytes.length
-        insert.run(id,owner,m[1],bytes)
+        requireMedia(typeof encoded==='string','找不到本地'+name+'，请重新插入')
+        const mime=dataType(encoded,kind)
+        requireMedia(mime,name+'格式无效')
+        const bytes=Buffer.from(encoded.slice(encoded.indexOf(',')+1),'base64')
+        const valid=kind==='image'?validImageHeader:validVideoHeader
+        requireMedia(valid(bytes,mime),name+'内容与格式不符')
+        size=bytes.length
+        insert.run(id,owner,mime,bytes)
       }
-      try{videoBudget(total)}catch(e){requireMedia(false,e.message)}
+      try{checkBudget(totals,kind,size)}catch(e){requireMedia(false,e.message)}
     }
   }
 
+  function allowed(user,file,id){
+    if(!file)return false
+    if(user.teacher)return file.owner===user.id
+    const kind=file.mime.startsWith('image/')?'image':'video'
+    const needle=(kind==='image'?'image:':'clip:')+id
+    for(const row of candidates.iterate(user.id,file.owner,needle)){
+      try{if(mediaRefs([row]).get(id)===kind)return true}catch{}
+    }
+    return false
+  }
   function serve(req,res,user,id){
     const file=meta.get(id)
-    requireMedia(file&&(user.teacher?file.owner===user.id:candidates.all(user.id,file.owner,'![视频](clip:'+id+')').some(row=>clipIds([row]).includes(id))),'视频不可用',404)
+    requireMedia(allowed(user,file,id),'素材不可用',404)
     let first=0,last=file.size-1
     const range=req.headers.range
     if(range){

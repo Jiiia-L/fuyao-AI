@@ -3,6 +3,8 @@ from contextlib import contextmanager
 from pathlib import Path
 import base64
 import os
+import struct
+import zlib
 import subprocess
 import shutil
 import tempfile
@@ -43,6 +45,135 @@ def check_video(page, selector):
     }""")
 
 
+def sample_png():
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" +
+            chunk(b"IHDR", struct.pack(">2I5B", 24, 12, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress((b"\0" + b"\x10\x66\x59" * 24) * 12)) +
+            chunk(b"IEND", b""))
+
+
+def check_picture(page, selector, caption):
+    picture = page.locator(selector)
+    expect(picture).to_have_count(1)
+    expect(picture).to_have_attribute("alt", caption)
+    expect(picture).to_have_js_property("naturalWidth", 24)
+    expect(picture).to_have_js_property("naturalHeight", 12)
+
+
+def check_drafts(context, url, folder, offline):
+    errors = []
+
+    def new():
+        page = context.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.set_default_timeout(9000)
+        page.goto(url)
+        return page
+
+    page = new()
+    button(page, "创建课程").click()
+    name = "插图与草稿"
+    # A new course can be saved before it has a title.
+    page.get_by_label("学习内容", exact=True).fill("看下面的示意图。")
+    page.keyboard.press("End")
+    button(page, "插入图片").click()
+    page.locator('[name="picture"]').set_input_files({
+        "name": "diagram.png", "mimeType": "image/png", "buffer": sample_png()
+    })
+    page.locator("dialog [name=alt]").fill("示意图")
+    button(page, "插入图片").last.click()
+    check_picture(page, "#manuscript img", "示意图")
+    button(page, "修改图注").click()
+    page.locator("dialog [name=alt]").fill("图一 · 结构")
+    button(page, "保存图注").click()
+    check_picture(page, "#manuscript img", "图一 · 结构")
+    expect(page.locator("#autosave")).to_contain_text("草稿已存本机" if offline else "草稿已存课堂")
+    page.close()
+
+    # Reopen from the teacher dashboard, with a fresh sessionStorage.
+    page = new()
+    blank = page.locator(".draft-row").filter(has_text="未命名课程")
+    expect(blank).to_have_count(1)
+    button(blank, "继续编辑").click()
+    check_picture(page, "#manuscript img", "图一 · 结构")
+    page.get_by_label("课程名称", exact=True).fill(name)
+    button(page, "Markdown").click()
+    field = page.get_by_label("Markdown 正文")
+    assert "![图一 · 结构](image:" in field.input_value()
+    field.press("Control+End")
+    field.press("Enter")
+    page.keyboard.insert_text("图后的结论。")
+    button(page, "富文本").click()
+    button(page, "保存草稿").click()
+    expect(page.locator("#toast")).to_contain_text("草稿已保存")
+    expect(page.locator("#manuscript")).to_contain_text("图后的结论。")
+    page.get_by_label("课程名称", exact=True).press("Control+s")
+    button(page, "更多").click()
+    with page.expect_download() as result:
+        button(page, "下载草稿").click()
+    backup = folder / ("offline-pic.json" if offline else "server-pic.json")
+    result.value.save_as(backup)
+    assert "data:image/png;base64" in backup.read_text(encoding="utf-8")
+    page.close()
+
+    page = new()
+    visible = page.locator(".draft-row").filter(has_text=name)
+    expect(visible).to_have_count(1)
+    button(visible, "继续编辑").click()
+    check_picture(page, "#manuscript img", "图一 · 结构")
+    expect(page.locator("#manuscript")).to_contain_text("图后的结论。")
+    button(page, "预览").click()
+    check_picture(page, ".reading img", "图一 · 结构")
+    button(page, "发布课程").click()
+    expect(page.locator("dialog")).to_contain_text("课程已发布")
+    with page.expect_download() as result:
+        button(page, "下载学员版").click()
+    book = folder / "picture-lesson.html"
+    result.value.save_as(book)
+    reader = context.new_page()
+    reader.goto(book.as_uri())
+    check_picture(reader, "article img", "图一 · 结构")
+    expect(reader.locator("article figcaption")).to_contain_text("图一 · 结构")
+    expect(reader.locator("button")).to_have_count(0)
+    reader.close()
+    button(page, "切换到学员并进入此课").click()
+    check_picture(page, ".reading img", "图一 · 结构")
+    button(page, "切换教师").click()
+    expect(page.locator(".draft-row").filter(has_text=name)).to_have_count(0)
+    page.locator(".course-row").filter(has_text=name).get_by_role("button", name="编辑", exact=True).click()
+    button(page, "移除图片").click()
+    expect(page.locator("#manuscript img")).to_have_count(0)
+    button(page, "保存草稿").click()
+    expect(page.locator("#toast")).to_contain_text("草稿已保存")
+    button(page, "我的课程").click()
+    expect(page.locator(".draft-row").filter(has_text=name)).to_have_count(1)
+    button(page, "切换学员").click()
+    expect(page.locator(".draft-row")).to_have_count(0)
+    page.locator(".course-row .item").filter(has_text=name).click()
+    check_picture(page, ".reading img", "图一 · 结构")
+    button(page, "切换教师").click()
+    button(page, "创建课程").click()
+    button(page, "导入讲义").click()
+    page.locator("#handout").set_input_files(backup)
+    expect(page.locator('[name="filename"]')).to_have_value(backup.name)
+    button(page, "导入课程").click()
+    check_picture(page, "#manuscript img", "图一 · 结构")
+    button(page, "移除图片").click()
+    page.locator("#manuscript").click()
+    page.locator("#manuscript").evaluate("""(editor, data) => {
+      const dt = new DataTransfer()
+      dt.items.add(new File([new Uint8Array(data)], "paste.png", {type:"image/png"}))
+      editor.dispatchEvent(new ClipboardEvent("paste", {bubbles:true, cancelable:true, clipboardData:dt}))
+    }""", list(sample_png()))
+    check_picture(page, "#manuscript img", "课程插图")
+    expect(page.locator("#manuscript")).to_contain_text("图后的结论。")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors, errors
+    page.close()
+
+
 def check(page, url, folder, offline):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -61,6 +192,7 @@ def check(page, url, folder, offline):
     expect(page.get_by_label("学习内容", exact=True)).to_have_text("只保留一个强调色。")
     expect(page.get_by_label("课程名称", exact=True)).to_have_value("两分钟读懂配色")
     if offline:
+        button(page, "更多").click()
         with page.expect_download() as result:
             button(page, "下载草稿").click()
         draft = folder / "draft.json"
@@ -233,6 +365,8 @@ if __name__ == "__main__":
                     try:
                         page = context.new_page()
                         check(page, (ROOT / "Offline.html").as_uri() if offline else url, folder, offline)
+                        page.close()
+                        check_drafts(context, (ROOT / "Offline.html").as_uri() if offline else url, folder, offline)
                         print("PASSED", "offline" if offline else "server", width)
                     finally:
                         context.close()

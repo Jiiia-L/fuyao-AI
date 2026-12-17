@@ -1,8 +1,8 @@
 import {attachWriter} from './writer.mjs'
-import {localFilms,releaseClips} from './clips.mjs'
+import {localMedia,releaseClips} from './clips.mjs'
 import {coursePlan,preparePlan,materialUrl} from './course.mjs'
 import {lessonContent,announcement,isVideo,learnerFile,escapeHTML} from './reader.mjs'
-import {beginEditing,editorPage,editorSnapshot,editorUpdate,editStructure,saveCommand,appendHandout,cloneDocument,draftFile} from './editor.mjs'
+import {beginEditing,editorPage,saveLabel,editorSnapshot,editorUpdate,editStructure,saveCommand,appendHandout,cloneDocument,draftFile} from './editor.mjs'
 const offline=false
 const app=document.querySelector('#app'), dialog=document.querySelector('dialog'), toast=document.querySelector('#toast')
 const esc=escapeHTML
@@ -44,7 +44,8 @@ async function load() {
   if(data.user?.id!==user?.id){studio=null;writer=null;if(!offline)releaseClips()}
   ;({user,courses,demo}=data)
   lastStamp=data.stamp
-  if(user?.teacher&&!courses.length&&(!location.hash||location.hash==='#home')&&!studio&&!readStudioCache(null))setPage('write',true)
+  if(user?.teacher&&!offline)reconcileDrafts()
+  if(user?.teacher&&!courses.length&&(!location.hash||location.hash==='#home')&&!studio&&!newDrafts().length)setPage(newPage(),true)
   const banner=document.querySelector('#updates')
   if(banner && 'hidden' in banner)banner.hidden=true
   return render()
@@ -105,25 +106,44 @@ function courseCard(c){
     ${teacher&&c.lessons.length?`<div class="row actions">${btn(c.draft?'继续编辑':'编辑',writeLink(c))}${c.live?btn('分享','share '+c.id,'outline'):''}</div>`:''}
   </section>`
 }
+function draftShelf(){
+  const list=newDrafts().map(({key,data})=>({page:key==='new'?'write':'write/'+key,doc:data.doc,time:data.savedAt,local:true}))
+  for(const c of courses){
+    const local=readStudioCache(c.id)
+    const doc=local?.doc||c.draft
+    if(doc)list.push({page:'write/'+c.id,doc,time:local?.savedAt||c.draft?.savedAt,local:!!local,update:!!c.lessons.length})
+  }
+  list.sort((a,b)=>(b.time||0)-(a.time||0))
+  const rows=list.map(({page,doc,time,local,update})=>{
+    const title=doc.title.trim()||doc.lessons[0]?.title||'未命名课程'
+    const saved=time?new Date(time).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):''
+    const note=[update?'更新草稿':'未发布',doc.lessons.length+' 节',local?'本机':'课堂',saved].filter(Boolean).join(' · ')
+    return `<div class="draft-row">
+      ${btn('<span class="draft-paper">'+icon('book')+'</span><span class="grow"><b>'+esc(title)+'</b><small>'+esc(note)+'</small></span>','go '+page,'item')}
+      ${btn('继续编辑','go '+page,'outline')}
+    </div>`
+  }).join('')
+  return {count:list.length,html:rows?`<section class="draft-shelf"><h2>草稿 <span>${list.length}</span></h2>${rows}</section>`:''}
+}
 function home(){
   const teacher=user.teacher
   const active=teacher?[]:courses.filter(c=>c.lessons.some(l=>!l.done))
   const latest=c=>Math.max(recent(c)?.time||0,...c.lessons.map(l=>l.done||0))
   const focus=active.sort((a,b)=>latest(b)-latest(a))[0]
   const lesson=focus&&next(focus)
-  const pending=teacher?newDrafts():[]
-  const banner=teacher?pending.map(({key,data})=>`<div class="resume"><b>${esc(data.doc.title||'未命名课程')} · 暂存中</b>
-    ${btn('继续编辑','go '+(key==='new'?'write':'write/'+key),'outline')}</div>`).join(''):focus?
+  const drafts=teacher?draftShelf():null
+  const banner=teacher?'':focus?
     `<div class="hero"><div class="heroText"><strong>${icon('book')} ${count(focus)?'接着学':'开始学习'}</strong>
      <h1>${esc(focus.title)}</h1><p>${focus.lessons.length>1?'第 '+(focus.lessons.indexOf(lesson)+1)+' 节 · '+esc(lesson.title):'来自 '+esc(focus.name)}</p>
      ${btn((count(focus)?'继续学习':'进入课程')+icon('arrow'),openLesson(focus,lesson),'primary')}</div></div>`:''
   const create=teacher?btn(icon('plus')+'创建课程','new','primary'):btn(icon('plus')+'加入课程','join','outline')
-  const rows=courses.map(courseCard).join('')
+  const rows=courses.filter(c=>!teacher||c.lessons.length||!c.draft).map(courseCard).join('')
   const blank=teacher?'写一段内容或粘贴一个链接，即可发布第一门课。':'请使用老师发来的邀请码加入课程。'
-  const storageNote=offline?`<small>${tabStorage?'离线体验只在此标签页暂存，关闭前请下载草稿或学员版。':'浏览器未能暂存，刷新前请下载草稿或学员版。'}</small>`:''
-  return `${storageNote}${banner}<div class="line course-heading"><div><h1>我的课程</h1>
-    <small>${teacher?courses.filter(c=>c.live).length+' 门已发布 · '+courses.filter(c=>!!c.draft||!c.lessons.length).length+' 门草稿':courses.length+' 门课程'}</small></div>${create}</div>
-    <div class="dashboard"><div class="list">${rows||'<section class="zero">'+icon('book')+'<p>'+blank+'</p></section>'}</div>
+  const storageNote=offline&&teacher?`<small class="storage-note">${tabStorage?'草稿保存在此浏览器。换设备或移动文件前，请在编辑页的「更多」中下载草稿。':'浏览器无法持续保存。离开前请下载草稿或学员版。'}</small>`:''
+  return `${banner}<div class="line course-heading"><div><h1>我的课程</h1>
+    <small>${teacher?courses.filter(c=>c.live).length+' 门已发布 · '+drafts.count+' 份草稿':courses.length+' 门课程'}</small></div>${create}</div>
+    ${drafts?.html||''}${storageNote}
+    <div class="dashboard"><div class="list">${rows||(drafts?.count?'':'<section class="zero">'+icon('book')+'<p>'+blank+'</p></section>')}</div>
     </div>`
 }
 function roster(c){
@@ -183,7 +203,7 @@ function sharePanel(c,success=false){
     <div class="line"><code>${esc(c.code)}</code>${btn('复制','copy '+c.id,'outline')}</div>
     ${local?'':btn('复制邀请链接','invite '+c.id,'outline')}
     ${demo?btn('切换到学员并进入此课','try '+c.id,'outline'):''}<small>${other}</small></div>`
-  const portable=`<div class="invite"><b>直接发给学员</b><p>下载后把 HTML 文件发给学员，浏览器打开即可。已插入的本地视频会一同打包，外链资料需要联网。下次可用「导入讲义」重新编辑。</p>
+  const portable=`<div class="invite"><b>直接发给学员</b><p>下载后把 HTML 文件发给学员，浏览器打开即可。本地图片和视频会一同打包，外链资料需要联网。下次可用「导入讲义」重新编辑。</p>
     <small>学习进度不会同步，文件发出后不能撤回。</small>
     ${btn('下载学员版','download '+c.id,local?'primary':'outline')}</div>`
   modal(success?'课程已发布':'分享课程',`<p>${esc(c.title)} · ${c.lessons.length} 节</p>${local?portable+invite:invite+portable}`)
@@ -228,18 +248,18 @@ function newDrafts(){
   }catch{return []}
 }
 function newPage(){
-  return readStudioCache(null)?'write/new-'+keyForWrite():'write'
+  return 'write/new-'+keyForWrite()
 }
 function activeSlot(){
   const slug=location.hash.split('/')[1]
   return /^new-[0-9a-f]{32}$/.test(slug)?slug:undefined
 }
-function storeStudio(){
-  if(!studio?.changed)return
+function storeStudio(state=studio){
+  if(!state?.changed)return
   try{
-    draftStore().setItem(studioKey(studio.cid||activeSlot()),JSON.stringify(editorSnapshot(studio)))
-    studio.unsaved=false
-  }catch{studio.unsaved=true}
+    const saved=draftStore().setItem(studioKey(state.cid||state.slot),JSON.stringify(editorSnapshot(state)))
+    state.unsaved=saved===false||assets().atRisk(state.doc.lessons)
+  }catch{state.unsaved=true}
 }
 function clearStudio(cid){
   try{draftStore().removeItem(studioKey(cid))}catch{}
@@ -249,21 +269,143 @@ function keyForWrite(){
   crypto.getRandomValues(bytes)
   return Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('')
 }
+// A reload can land between committing a draft and receiving its response.
+// Reconnect that local edit to the exact acknowledged revision, never by title.
+function reconcileDrafts(){
+  const remote=new Map(courses.filter(c=>c.draft?.requestId).map(c=>[c.draft.requestId,c]))
+  if(!remote.size)return
+  const items=newDrafts()
+  for(const c of courses){
+    const data=readStudioCache(c.id)
+    if(data)items.push({key:c.id,data})
+  }
+  for(const {key,data} of items){
+    const c=remote.get(data.writing)
+    if(!c)continue
+    const previous=key==='new'?'write':'write/'+key
+    if(data.request?.id===data.writing)clearStudio(key)
+    else{
+      try{
+        if(key!==c.id&&readStudioCache(c.id))continue
+        Object.assign(data,{cid:c.id,version:c.version,edit:c.edit,writing:undefined,request:null})
+        draftStore().setItem(studioKey(c.id),JSON.stringify(data))
+        if(key!==c.id)clearStudio(key)
+      }catch{continue}
+    }
+    if(location.hash==='#'+previous)setPage('write/'+c.id,true)
+  }
+}
 function showEditor(course){
   if(!studio||studio.cid!==course?.id||studio.slot!==activeSlot()){
     studio=beginEditing(course,readStudioCache(course?.id||activeSlot()))
     studio.slot=activeSlot()
+    if(studio.recovered&&!studio.stale){
+      studio.unsaved=offline&&!tabStorage||assets().atRisk(studio.doc.lessons)
+      scheduleDraft(studio)
+    }
   }
   return editorPage(studio,course,offline,offline&&!!tabStorage)
 }
-function films(){
+function assets(){
   const scope=offline?'file:'+location.pathname+':':draftPrefix()
-  return localFilms(scope,offline,flash)
+  return localMedia(scope,offline,flash)
+}
+function paintSave(){
+  const label=document.querySelector('#autosave')
+  if(!label||!studio)return
+  label.textContent=saveLabel(studio,offline)
+  if(label.dataset)label.dataset.warning=String(!!(studio.unsaved||studio.stale||studio.saveError))
+}
+function scheduleDraft(state){
+  clearTimeout(state.saveTimer)
+  if(offline||state.stale||!state.changed||state.request?.mode==='publish')return
+  state.saveTimer=setTimeout(()=>{
+    if(state!==studio)return
+    if(busy||state.adding||dialog.open)return scheduleDraft(state)
+    saveDraft(state).catch(e=>{
+      if(state===studio)flash((state.unsaved?'草稿未保存。':'已保留本机草稿。')+e.message)
+    })
+  },1600)
+}
+function recordDraft(){
+  studio.savedAt=Date.now()
+  studio.saveError=false
+  studio.localOnly=true
+  studio.recovered=false
+  storeStudio()
+  paintSave()
+  scheduleDraft(studio)
+}
+async function writeDraft(state){
+  const oldKey=state.cid||state.slot
+  const route=location.hash
+  const payload=saveCommand(state,'draft',keyForWrite)
+  state.writing=payload.request
+  storeStudio(state)
+  const media=assets()
+  const clips=await media.gather(payload.plan.lessons,false)
+  if(Object.keys(clips).length)payload.clips=clips
+  const result=await api('compose',payload)
+  media.confirmed(payload.plan.lessons)
+  if(state!==studio)return
+  let c=courses.find(x=>x.id===result.id)
+  if(!c){
+    c={id:result.id,title:payload.plan.title,lessons:[],students:[],progress:[],live:0}
+    courses.unshift(c)
+  }
+  c.draft={...payload.plan,savedAt:result.savedAt,requestId:payload.request}
+  c.version=result.version
+  c.edit=result.edit
+  lastStamp=result.stamp
+  Object.assign(state,{cid:c.id,version:c.version,edit:c.edit,slot:undefined,writing:undefined,saveError:false})
+  if(location.hash===route)setPage('write/'+c.id,true)
+  const newChanges=state.request?.id!==payload.request
+  if(!newChanges){
+    Object.assign(state,{request:null,unsaved:false,localOnly:false,changed:false,savedAt:result.savedAt})
+    clearStudio(oldKey)
+  }else{
+    storeStudio(state)
+    if(oldKey!==c.id&&!state.unsaved)clearStudio(oldKey)
+    scheduleDraft(state)
+  }
+}
+async function saveDraft(state,manual=false){
+  clearTimeout(state.saveTimer)
+  if(state.saving)await state.saving
+  if(state!==studio)return
+  if(state.adding)throw Error('请等素材插入完成后再保存')
+  if(state.stale)throw Error('原课已更新，请先另存副本')
+  if(!state.changed){
+    if(!manual||state.savedAt)return
+    if(!state.doc.title.trim()&&!state.doc.notice.trim()&&state.doc.lessons.every(l=>!l.title&&!l.body&&!l.resource))
+      throw Error('先写一点内容，草稿会自动保存')
+    state.changed=true
+  }
+  if(offline){
+    state.savedAt=Date.now()
+    storeStudio(state)
+    paintSave()
+    return
+  }
+  const job=writeDraft(state)
+  state.saving=job
+  paintSave()
+  try{await job}
+  catch(error){
+    state.saveError=true
+    if(error.status===409&&state===studio){
+      state.stale=true
+      state.preview=false
+      await render()
+    }
+    throw error
+  }finally{
+    state.saving=null
+    if(state===studio)paintSave()
+  }
 }
 function changed(){
-  storeStudio()
-  const label=document.querySelector('#autosave')
-  if(label)label.textContent=studio.unsaved?'未能暂存，请下载草稿':offline?(tabStorage?'已暂存到此标签页':'仅本页有效，请下载草稿'):'已暂存到此浏览器'
+  recordDraft()
   const counter=document.querySelector('#wordCount')
   if(counter)counter.textContent=studio.doc.lessons.reduce((n,l)=>n+l.body.length,0)+' 字'
   writer?.outline()
@@ -272,15 +414,33 @@ function typeInEditor(key,value){
   editorUpdate(studio,key,value)
   changed()
 }
-async function dropVideo(file){
+async function insertFiles(files){
   const instance=writer
+  const target=studio
+  if(!target||!instance)return
+  target.adding=(target.adding||0)+1
   try{
-    const src=await films().add(file)
-    if(writer===instance)writer.insertVideo(src)
+    for(const file of files){
+      const image=file.type.startsWith('image/')||/\.(jpe?g|gif|png|webp)$/i.test(file.name)
+      const src=await assets().add(file,image?'image':'video',target.doc.lessons)
+      if(writer!==instance)return
+      if(image)instance.insertPicture(src)
+      else instance.insertVideo(src)
+    }
   }catch(e){flash(e.message)}
+  finally{target.adding--;if(studio===target)paintSave()}
 }
 function promptInsert(kind,selection){
   const url=materialUrl(selection)
+  if(kind==='caption')return modal('编辑图注',form('studio caption',input('图片说明','alt',300,selection,0,0),'保存图注'))
+  if(kind==='picture'){
+    return modal('插入图片',`<form data-action="studio picture">
+      <label class="clip-pick">选择本地图片<input name="picture" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+      <small>支持 JPG、PNG、WebP 和 GIF。每张最多 8 MB，每门课合计 16 MB。也可直接粘贴截图或拖入图片。</small>
+      <label>或粘贴图片地址<input type="url" name="url" maxlength="6000" value="${esc(url)}" placeholder="https://…/example.png"></label>
+      <label>图片说明（选填）<input name="alt" maxlength="300" value="${esc(url?'':selection.slice(0,300))}" placeholder="这张图展示了什么？"></label>
+      ${submit('插入图片')}</form>`)
+  }
   if(kind==='video'){
     return modal('插入视频',`<form data-action="studio film">
       <label class="clip-pick">选择本地视频<input name="movie" type="file" accept="video/mp4,video/webm,.m4v"></label>
@@ -297,10 +457,31 @@ function promptInsert(kind,selection){
 async function studioAction(op,at,fields){
   const c=courses.find(x=>x.id===studio.cid)
   const row=studio.doc.lessons[studio.index]
+  if(studio.adding)throw Error('正在插入素材，请稍候')
   if(op==='jump')return writer?.jump(Number(at))
+  if(op==='draft'){
+    await saveDraft(studio,true)
+    if(offline&&studio.unsaved){
+      await studioAction('backup')
+      return flash('浏览器无法完整保存，已为你下载草稿')
+    }
+    return flash(offline?'草稿已保存在此浏览器':'草稿已保存到课堂')
+  }
+  if(op==='caption'){
+    writer.caption(fields.alt)
+    dialog.close()
+    return
+  }
+  if(op==='picture'){
+    const address=fields.picture?.size?await assets().add(fields.picture,'image',studio.doc.lessons):materialUrl(fields.url?.trim())
+    if(!address)throw Error('请选择本地图片或填写 HTTPS 图片地址')
+    dialog.close()
+    writer.insertPicture(address,fields.alt)
+    return
+  }
   if(op==='link'||op==='film'){
     let url=materialUrl(fields.url?.trim())
-    if(op==='film'&&fields.movie?.size)url=await films().add(fields.movie)
+    if(op==='film'&&fields.movie?.size)url=await assets().add(fields.movie,'video',studio.doc.lessons)
     if(!url)throw Error(op==='film'?'请选择本地视频或填写 HTTPS 视频直链':'请填写完整的 HTTPS 链接')
     dialog.close()
     if(op==='film')writer.insertVideo(url)
@@ -308,12 +489,16 @@ async function studioAction(op,at,fields){
     return
   }
   if(op==='home'){
-    if(studio.unsaved&&studio.changed&&!window.confirm('暂存失败，离开会丢失内容。仍要离开吗？'))return
+    if(!offline&&studio.changed&&!studio.stale&&studio.request?.mode!=='publish'){
+      try{await saveDraft(studio)}
+      catch(e){if(studio.stale)throw e;flash('草稿未同步到课堂。'+e.message)}
+    }
+    if(studio.unsaved&&studio.changed&&!window.confirm('未能完整保存。请先下载草稿。仍要离开吗？'))return
     studio=null
     return go('home')
   }
   if(op==='backup'){
-    downloadFile((safeFilename(studio.doc.title)||'未命名课程')+'-草稿.json',draftFile(studio.doc,await films().gather(studio.doc.lessons)),'application/json;charset=utf-8')
+    downloadFile((safeFilename(studio.doc.title)||'未命名课程')+'-草稿.json',draftFile(studio.doc,await assets().gather(studio.doc.lessons)),'application/json;charset=utf-8')
     dialog.close()
     return flash('已生成草稿，下次用「导入讲义」继续编辑')
   }
@@ -321,8 +506,9 @@ async function studioAction(op,at,fields){
     return modal('更多操作',`<div class="stack">
      ${!studio.showNotice?btn('添加课程公告','studio notice','outline'):''}
      ${btn('复制为新课','studio clone','outline')}
-     ${offline?'':btn('下载草稿','studio backup','outline')}
-     ${studio.changed?btn('放弃本地修改','studio reset','outline'):''}
+     ${btn('下载草稿','studio backup','outline')}
+     ${studio.changed?btn(offline?'删除本机草稿':'放弃本地修改','studio reset','outline'):''}
+     ${c?.draft&&!c.lessons.length&&!c.live&&!studio.stale?btn('删除草稿','deleteDraft '+c.id,'outline'):''}
      ${c?.draft&&c.lessons.length?btn('撤销未发布的修改','discard '+c.id,'outline'):''}
      </div>`)
   }
@@ -332,7 +518,7 @@ async function studioAction(op,at,fields){
       <form data-action="studio import"><textarea name="text" rows="8" required aria-label="讲义正文" placeholder="# 课程名&#10;## 第一节&#10;课程内容&#10;## 第二节&#10;课程内容"></textarea>
       <input name="filename" type="hidden">
       ${submit(studio.doc.lessons.length>1||row.body||row.title||row.resource?'追加到课程':'导入课程')}</form>`)
-    const n=appendHandout(studio,await films().bring(fields.text,fields.filename),fields.filename)
+    const n=appendHandout(studio,await assets().bring(fields.text,fields.filename),fields.filename)
     dialog.close()
     flash('已导入 '+n+' 节')
   }else if(op==='mode'){
@@ -344,8 +530,11 @@ async function studioAction(op,at,fields){
     studio.slot=activeSlot()
     dialog.close()
   }else if(op==='reset'){
-    if(!window.confirm('放弃这次本地编辑，重新读取已保存的内容？'))return
+    if(!window.confirm(offline?'删除此草稿？如有已发布版本，学员仍能看到原内容。':'放弃这次本地编辑，重新读取已保存的内容？'))return
+    clearTimeout(studio.saveTimer)
+    if(studio.saving)await studio.saving
     clearStudio(studio.cid||activeSlot())
+    if(offline)setPage('home',true)
     studio=null
     dialog.close()
     return load()
@@ -357,14 +546,17 @@ async function studioAction(op,at,fields){
     studio.preview=true
   }else if(op==='back'){
     studio.preview=false
-  }else if(op==='publish'||op==='draft'){
+  }else if(op==='publish'){
+    clearTimeout(studio.saveTimer)
+    if(studio.saving)await studio.saving
+    clearTimeout(studio.saveTimer)
     const payload=saveCommand(studio,op,keyForWrite)
     storeStudio()
     const editor=document.querySelector('#editor')
     if(editor)editor.inert=true
     let result
     try{
-      const clips=await films().gather(payload.plan.lessons,false)
+      const clips=await assets().gather(payload.plan.lessons,false)
       if(Object.keys(clips).length)payload.clips=clips
       result=await api('compose',payload)
     }catch(e){
@@ -375,10 +567,9 @@ async function studioAction(op,at,fields){
       }
       throw e
     }finally{if(editor)editor.inert=false}
-    clearStudio(studio.cid||activeSlot())
+    if(!offline||classroomStored)clearStudio(studio.cid||activeSlot())
     studio=null
-    const target=op==='publish'?'course/'+result.id:'home'
-    setPage(target,true)
+    setPage('course/'+result.id,true)
     window.scrollTo(0,0)
     try{await load()}catch{
       app.innerHTML=empty('内容已经保存，暂时无法加载。')+btn('重新读取','refresh','primary')
@@ -386,13 +577,14 @@ async function studioAction(op,at,fields){
     }
     const updated=courses?.find(x=>x.id===result.id)
     if(op==='publish'&&updated?.live&&user?.teacher)sharePanel(updated,true)
-    else flash(op==='draft'?'草稿已保存':'课程已更新')
+    else flash('课程已更新')
     return
   }else{
     editStructure(studio,op,at===undefined?studio.index:Number(at))
     if(op!=='select')studio.raw=null
   }
-  storeStudio()
+  if(['up','down','import','clone','undo','remove','add'].includes(op))recordDraft()
+  else storeStudio()
   await render()
   if(['preview','select','import'].includes(op))window.scrollTo(0,0)
   if(op==='notice')document.querySelector('[data-write="notice"]')?.focus?.()
@@ -420,8 +612,9 @@ async function render(){
   const teacher=user.teacher
   if(page==='write'&&teacher&&(!id||c||activeSlot())){
     app.innerHTML='<main id="editor">'+showEditor(c)+'</main>'
-    writer=attachWriter(studio,{changed,prompt:promptInsert,file:dropVideo,media:root=>films().restore(root)})
-    films().restore(app)
+    writer=attachWriter(studio,{changed,prompt:promptInsert,files:insertFiles,media:root=>assets().restore(root)})
+    assets().restore(app)
+    paintSave()
     if(writer&&!studio.doc.title&&!studio.doc.lessons[0].body)document.querySelector('.title-name')?.focus?.()
     return
   }
@@ -437,7 +630,7 @@ async function render(){
     ${btn(teacher?'教学工作台':'学习中心','go home','active')}</div>
     <div class="row account">${identity}<span class="avatar">${esc([...user.name][0])}</span><span class="name">${esc(user.name)}</span>${offline?'':btn('退出','logout')}</div>
     </nav></header><main>${content}</main>`
-  films().restore(app)
+  assets().restore(app)
   if(page==='join'&&invitation()){
     if(teacher)flash('请用学员账号加入课程')
     else if(!dialog.open)modal('加入课程',form('join',input('课程邀请码','code',20,invitation()),'加入课程'))
@@ -447,7 +640,7 @@ async function render(){
 function modal(title,html){
   dialog.innerHTML=heading(title,btn('关闭','close'))+html+'<output role="alert"></output>'
   if(!dialog.open)dialog.showModal()
-  if(user)films().restore(dialog)
+  if(user)assets().restore(dialog)
   dialog.scrollTop=0
 }
 function setPage(route,replace=false){
@@ -479,11 +672,26 @@ async function execute(command,fields) {
   if(action==='auth'){ register=!register;return render() }
   if(action==='reload'){dialog.close();return load()}
   if(action==='refresh') return load()
-  if(action==='studio')return studioAction(a,b,fields)
+  if(action==='studio'){
+    if(studio?.saving&&['clone','more','reset'].includes(a))await studio.saving
+    return studioAction(a,b,fields)
+  }
+  if(action==='deleteDraft'){
+    if(!fields)return modal('删除草稿',form(command,'删除后无法恢复，确定删除这份未发布的草稿吗？','确认删除'))
+    if(studio?.saving)await studio.saving
+    clearTimeout(studio?.saveTimer)
+    await api('deleteDraft',{cid,version:c.version,edit:c.edit})
+    clearStudio(cid)
+    studio=null
+    dialog.close()
+    setPage('home',true)
+    await load()
+    return flash('草稿已删除')
+  }
   if(action==='new')return go(newPage())
   if(action==='share')return sharePanel(c)
   if(action==='download'){
-    downloadFile(safeFilename(c.title)+'-学员版.html',learnerFile(c,await films().gather(c.lessons)),'text/html;charset=utf-8')
+    downloadFile(safeFilename(c.title)+'-学员版.html',learnerFile(c,await assets().gather(c.lessons)),'text/html;charset=utf-8')
     return flash('已生成学员版，请将下载的文件发给学员')
   }
   if(action==='inspect')return modal(esc(l.title),lessonContent(l))
@@ -496,7 +704,7 @@ async function execute(command,fields) {
     const page=newPage()
     studio=cloneDocument(beginEditing({...c,draft:null}))
     setPage(page);studio.slot=activeSlot()
-    storeStudio();dialog.close()
+    recordDraft();dialog.close()
     return go(page)
   }
   if(action==='try'&&demo){
@@ -587,7 +795,7 @@ document.addEventListener('change',async e=>{
   const file=e.target.files[0]
   if(!file)return
   try{
-    if(file.size>56000000)throw Error('请选择 56 MB 以内的讲义')
+    if(file.size>78000000)throw Error('请选择 78 MB 以内的讲义')
     const text=await file.text()
     if(!dialog.contains(e.target))return
     const field=dialog.querySelector('[name=text]')
@@ -605,6 +813,18 @@ document.addEventListener('input',e=>{
 dialog.addEventListener?.('close',()=>{
   for(const v of dialog.querySelectorAll('video')) v.pause()
 })
+document.addEventListener('keydown',e=>{
+  if(studio&&!dialog.open&&!e.isComposing&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
+    e.preventDefault()
+    perform('studio draft')
+  }
+})
+window.addEventListener('beforeunload',e=>{
+  if(studio?.adding||studio?.unsaved){
+    e.preventDefault()
+    e.returnValue=true
+  }
+})
 document.addEventListener('selectionchange',()=>writer?.remember())
 document.addEventListener('click',e=>{
   const button=e.target.closest('[data-cmd]')
@@ -614,8 +834,9 @@ document.addEventListener('submit',e=>{
   e.preventDefault()
   perform(e.target.dataset.action,Object.fromEntries(new FormData(e.target)))
 })
-window.addEventListener('hashchange',()=>{
+window.addEventListener('hashchange',async()=>{
   dialog.close()
+  if(studio?.saving)try{await studio.saving}catch{}
   if(!busy)render().catch(()=>{app.innerHTML=empty('暂时无法读取，请重新加载')+btn('重新加载','refresh','primary')})
 })
 if(!offline && typeof window.setInterval==='function'){

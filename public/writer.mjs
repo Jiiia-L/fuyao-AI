@@ -1,7 +1,7 @@
 import {manuscript,textOfEditor,splitManuscript,documentFromText} from './document.mjs'
 import {indexHTML} from './editor.mjs'
-import {richLine,videoBlock,isVideo} from './reader.mjs'
-import {materialUrl} from './course.mjs'
+import {richLine,videoBlock,isVideo,pictureBlock,isImage} from './reader.mjs'
+import {materialUrl,imageMarkup,imageBlock} from './course.mjs'
 
 // One editable document. Only the outline is redrawn while typing.
 export function attachWriter(state,events){
@@ -12,7 +12,7 @@ export function attachWriter(state,events){
   const source=state.source
   const index=document.querySelector('#live-outline')
   let range=null,offsets=[0,0],anchors=[],lines=[],composing=false
-  let oldLabels='',active=state.index
+  let oldLabels='',active=state.index,editingPicture=null
 
   function resize(){
     if(!source)return
@@ -158,7 +158,7 @@ export function attachWriter(state,events){
   }
   function action(kind){
     restore()
-    if(kind==='video'||kind==='link'){
+    if(kind==='video'||kind==='link'||kind==='picture'){
       const selected=(source?root.value.slice(...offsets):window.getSelection().toString()).trim()
       events.prompt(kind,selected)
       return
@@ -186,11 +186,28 @@ export function attachWriter(state,events){
   function insertVideo(address){
     const url=/^clip:[0-9a-f]{32}$/.test(address)?address:materialUrl(address.trim())
     if(!url||url.length>6000)throw Error('请填写有效的 HTTPS 视频直链')
+    insertBlock('![视频]('+url+')',()=>videoBlock(url,0,true))
+  }
+  function insertPicture(address,alt=''){
+    const url=/^image:[0-9a-f]{32}$/.test(address)?address:materialUrl(address.trim())
+    if(!url||url.length>6000)throw Error('请填写完整的 HTTPS 图片地址')
+    const text=imageMarkup(url,alt)
+    insertBlock(text,()=>pictureBlock(imageBlock(text),true))
+  }
+  function caption(alt){
+    if(!editingPicture||!root.contains(editingPicture))throw Error('请重新选择图片')
+    const markup=imageMarkup(editingPicture.dataset.picture,alt)
+    editingPicture.outerHTML=pictureBlock(imageBlock(markup),true)
+    editingPicture=null
+    sync()
+    events.media(root)
+  }
+  function insertBlock(markup,render){
     restore()
     if(source){
-      const a=offsets[0]
+      const a=offsets[1]
       const before=a&&root.value[a-1]!=='\n'?'\n':''
-      return putSource(before+'![视频]('+url+')\n',a,a)
+      return putSource(before+markup+'\n',a,a)
     }
     const range=window.getSelection().getRangeAt(0)
     range.collapse(false)
@@ -198,25 +215,29 @@ export function attachWriter(state,events){
     while(block!==root&&block.parentNode!==root)block=block.parentNode
     const after=document.createElement('p')
     const tmp=document.createElement('template')
-    tmp.innerHTML=videoBlock(url,0,true)
-    const video=tmp.content.firstElementChild
+    tmp.innerHTML=render()
+    const figure=tmp.content.firstElementChild
     if(block===root){
-      root.insertBefore(video,root.childNodes[range.startOffset]||null)
+      root.insertBefore(figure,root.childNodes[range.startOffset]||null)
     }else{
       if(block.nodeType===1&&['P','DIV'].includes(block.tagName)){
         const tail=range.cloneRange()
         tail.setEnd(block,block.childNodes.length)
         after.appendChild(tail.extractContents())
       }
-      block.after(video)
-      if(block.nodeType===1&&!block.textContent.trim()&&!block.querySelector('video')&&block.tagName==='P')block.remove()
+      if(block.nodeType===3){
+        const tail=block.splitText(range.startOffset)
+        after.appendChild(tail)
+      }
+      block.after(figure)
+      if(block.nodeType===1&&!block.textContent.trim()&&!block.querySelector('video,img')&&block.tagName==='P')block.remove()
     }
     if(!after.textContent)after.innerHTML='<br>'
-    video.after(after)
+    figure.after(after)
     place(after)
     sync()
     events.media(root)
-    video.scrollIntoView({block:'nearest'})
+    figure.scrollIntoView({block:'nearest'})
   }
 
   function pastePlain(text){
@@ -226,8 +247,9 @@ export function attachWriter(state,events){
       text=text.slice(match[0].length)
     }
     if(isVideo(text.trim()))return insertVideo(text.trim())
+    if(isImage(text.trim()))return insertPicture(text.trim())
     if(source)return putSource(text)
-    if(!text.includes('\n')&&!/^(?:#|[-*>] |\d+\. |```|!\[视频\])/.test(text)){
+    if(!text.includes('\n')&&!/^(?:#|[-*>] |\d+\. |```|!\[)/.test(text)){
       document.execCommand('insertHTML',false,richLine(text,true))
     }else{
       const html=documentFromText(text)
@@ -242,14 +264,18 @@ export function attachWriter(state,events){
   function onPaste(e){
     if(!e.clipboardData)return
     e.preventDefault()
-    const video=Array.from(e.clipboardData.files).find(f=>f.type.startsWith('video/'))
-    if(video){events.file(video);return}
+    const files=Array.from(e.clipboardData.files).filter(f=>/^(image|video)\//.test(f.type))
+    if(files.length){remember();events.files(files);return}
     let text=e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n')
     if(!source){
       const html=e.clipboardData.getData('text/html')
       if(html&&!/^#{1,2}\s/m.test(text)){
         const temp=document.createElement('template')
         temp.innerHTML=html
+        const img=temp.content.querySelector('img')
+        if(img&&!temp.content.textContent.trim()&&materialUrl(img.getAttribute('src'))){
+          return insertPicture(img.getAttribute('src'),img.alt)
+        }
         if(temp.content.querySelector('h1,h2,h3,b,strong,em,i,a,ul,ol,blockquote,pre')){
           text=textOfEditor(temp.content).text||text
         }
@@ -309,7 +335,13 @@ export function attachWriter(state,events){
   root.addEventListener('keydown',handleKey)
   root.addEventListener('click',e=>{
     if(e.target.closest('a'))e.preventDefault()
-    if(e.target.closest('[data-remove-video]')){
+    if(e.target.closest('[data-caption]')){
+      e.preventDefault()
+      editingPicture=e.target.closest('figure')
+      events.prompt('caption',editingPicture.dataset.alt)
+      return
+    }
+    if(e.target.closest('[data-remove-video],[data-remove-picture]')){
       e.preventDefault()
       e.target.closest('figure').remove()
       if(!root.childNodes.length)root.innerHTML='<p><br></p>'
@@ -319,8 +351,16 @@ export function attachWriter(state,events){
   root.addEventListener('dragover',e=>e.preventDefault())
   root.addEventListener('drop',e=>{
     e.preventDefault()
-    const file=e.dataTransfer.files[0]
-    if(file)events.file(file)
+    const files=Array.from(e.dataTransfer.files)
+    if(!source){
+      const r=document.caretRangeFromPoint?.(e.clientX,e.clientY)
+      if(r&&root.contains(r.startContainer)){
+        const sel=window.getSelection()
+        sel.removeAllRanges();sel.addRange(r)
+      }
+    }
+    remember()
+    if(files.length)events.files(files)
     else if(e.dataTransfer.getData('text/plain'))pastePlain(e.dataTransfer.getData('text/plain'))
   })
   sheet.addEventListener('mousedown',e=>{if(e.target.closest('[data-format]'))e.preventDefault()})
@@ -341,5 +381,5 @@ export function attachWriter(state,events){
     }
   })
   sync(false)
-  return {jump,remember,outline,insertVideo,insertLink,root}
+  return {jump,remember,outline,insertVideo,insertPicture,caption,insertLink,root}
 }

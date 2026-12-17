@@ -173,11 +173,17 @@ function compose(u,b) {
   check(['publish','draft'].includes(b.mode)&&typeof b.request==='string'&&/^[a-zA-Z0-9_-]{16,80}$/.test(b.request),'发布参数不正确',400)
   check(b.plan&&Array.isArray(b.plan.lessons)&&b.plan.lessons.every(l=>l&&typeof l==='object'&&
     Object.values(l).every(v=>typeof v==='string'||typeof v==='number'))&&
-    Object.entries(b.plan).every(([k,v])=>k==='lessons'||typeof v==='string'),'课程内容格式不正确',400)
+    Object.entries(b.plan).every(([k,v])=>k==='lessons'||typeof v==='string'||(k==='savedAt'&&Number.isSafeInteger(v))),'课程内容格式不正确',400)
   const key=digest(JSON.stringify([b.cid,b.version,b.edit,b.mode,b.plan]))
   const previous=one('SELECT * FROM receipts WHERE uid=? AND request=?',u.id,b.request)
   if(previous){
     check(previous.fingerprint===key,'请求已处理，请重新加载',409)
+    if(b.mode==='draft'){
+      const saved=one('SELECT id,version,edit,draft FROM courses WHERE id=? AND owner=?',previous.cid,u.id)
+      const draft=saved?.draft&&JSON.parse(saved.draft)
+      check(draft?.requestId===b.request,'草稿已更新，请先保留副本',409)
+      return {id:saved.id,version:saved.version,edit:saved.edit,savedAt:draft.savedAt,stamp:stamp(u),replay:true}
+    }
     return {id:previous.cid,replay:true}
   }
   const live=b.mode==='publish'
@@ -192,17 +198,20 @@ function compose(u,b) {
   const plan=checkedPlan(b.plan,original,live)
   media.save(u.id,plan.lessons,b.clips)
   if(!c){
-    c={id:run('INSERT INTO courses(owner,title,code) VALUES(?,?,?)',u.id,plan.title,token(6).toUpperCase()).lastInsertRowid}
+    c={id:run('INSERT INTO courses(owner,title,code) VALUES(?,?,?)',u.id,plan.title||'未命名课程',token(6).toUpperCase()).lastInsertRowid,version:1,edit:0}
   }
   if(live){
     publishPlan(c,plan,original)
     touch(c.id)
   }else{
     assertPlan(original,plan)
+    plan.savedAt=Date.now()
+    plan.requestId=b.request
     run('UPDATE courses SET draft=?,edit=edit+1 WHERE id=?',JSON.stringify(plan),c.id)
     run('INSERT OR REPLACE INTO changes VALUES(?,?)',u.id,token(12))
   }
   run('INSERT INTO receipts VALUES(?,?,?,?)',u.id,b.request,key,c.id)
+  if(!live)return {id:c.id,version:c.version,edit:c.edit+1,savedAt:plan.savedAt,stamp:stamp(u)}
   return {id:c.id}
 }
 
@@ -317,6 +326,18 @@ async function api(req,res,b) {
   if(b.actor!==undefined) check(b.actor===u.id,'登录账号已切换，请刷新',409)
   if(b.action==='status') return {stamp:stamp(u)}
   if(b.action==='compose')return atomic(()=>compose(u,b))
+  if(b.action==='deleteDraft')return atomic(()=>{
+    check(u.teacher&&Number.isSafeInteger(b.cid))
+    const draft=one('SELECT id,version,edit,live,draft FROM courses WHERE id=? AND owner=?',b.cid,u.id)
+    check(draft)
+    check(draft.version===b.version&&draft.edit===b.edit,'草稿已更新，请重新加载',409)
+    check(!draft.live&&draft.draft&&!one('SELECT 1 FROM lessons WHERE cid=?',b.cid)&&
+      !one('SELECT 1 FROM members WHERE cid=?',b.cid),'只能删除尚未发布过的草稿',409)
+    run('DELETE FROM receipts WHERE cid=? AND uid=?',b.cid,u.id)
+    run('DELETE FROM courses WHERE id=?',b.cid)
+    run('INSERT OR REPLACE INTO changes VALUES(?,?)',u.id,token(12))
+    return {}
+  })
   if(b.action==='join') limit('join'+u.id,15)
   return atomic(()=>{
     const result=change(u,b)||{}
@@ -342,7 +363,7 @@ createServer(async(req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer')
   res.setHeader('Cache-Control','no-store')
   res.setHeader('X-Content-Type-Options','nosniff')
-  res.setHeader('Content-Security-Policy',"default-src 'self'; media-src 'self' https: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+  res.setHeader('Content-Security-Policy',"default-src 'self'; media-src 'self' https: blob:; img-src 'self' https: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
   res.setHeader('Content-Type','application/json; charset=utf-8')
   try {
     const movie=req.url.match(/^\/clips\/([a-f0-9]{32})$/)
@@ -363,10 +384,10 @@ createServer(async(req,res)=>{
       check(host && host===req.headers.host)
     }
     check(req.headers['content-type']==='application/json' && req.headers['x-fuyao']==='1')
-    const withVideo=req.headers['x-fuyao-clips']==='1'
-    if(withVideo)check(currentUser(req)?.teacher)
+    const withMedia=req.headers['x-fuyao-clips']==='1'
+    if(withMedia)check(currentUser(req)?.teacher)
     let size=0,parts=[]
-    for await(const part of req){size+=part.length;check(size<=(withVideo?48000000:2200000),'请求过大',413);parts.push(part)}
+    for await(const part of req){size+=part.length;check(size<=(withMedia?70000000:2200000),'请求过大',413);parts.push(part)}
     const body=JSON.parse(Buffer.concat(parts).toString())
     check(body && typeof body.action==='string' && !Array.isArray(body) && Object.entries(body).every(([key,v])=> (body.action==='compose'&&['plan','clips'].includes(key))||['number','string','boolean'].includes(typeof v)),'参数错误',400)
     check(!body.due&&!body.task&&!(Array.isArray(body.plan?.lessons)&&body.plan.lessons.some(l=>l?.task)),'课程格式已更新，请刷新旧页面',400)
